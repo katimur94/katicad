@@ -1,8 +1,8 @@
-# 3DM-Editor
+# KatiCAD
 
 Rhino-Dateien (.3dm) im Browser öffnen, bearbeiten, als Layout drucken und speichern. Läuft auf iPhone, Android und PC, nach dem ersten Öffnen auch ohne Internet.
 
-**App öffnen: https://katimur94.github.io/3dm-editor/**
+**App öffnen: https://katimur94.github.io/katicad/**
 
 ## Installieren
 - **iPhone/iPad:** Link in Safari öffnen, Teilen, „Zum Home-Bildschirm“

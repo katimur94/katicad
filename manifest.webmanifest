@@ -1,5 +1,5 @@
 {
-  "name": "Rhino-Datei-Editor", "short_name": "3DM-Editor", "lang": "de",
+  "name": "KatiCAD", "short_name": "KatiCAD", "lang": "de",
   "description": "Rhino-Dateien (.3dm) öffnen, bearbeiten, als Layout drucken und speichern. Läuft auch ohne Internet.",
   "start_url": "./", "scope": "./", "id": "./", "display": "fullscreen", "display_override": ["fullscreen", "standalone"],
   "background_color": "#a7adb4", "theme_color": "#2b2c2e", "categories": ["productivity", "graphics"],

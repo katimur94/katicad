@@ -45,7 +45,7 @@ export class PDF {
       const z = new Uint8Array(await new Response(new Blob([enc(p.s.join('\n'))]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()), c = n++, k = n++; obj(c, `<</Length ${z.length}/Filter/FlateDecode>>`, z);
       obj(k, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${n3(p.w * 2.834646)} ${n3(p.h * 2.834646)}]/Contents ${c} 0 R/Resources<</Font<</F1 3 0 R/F2 4 0 R>>${im.length ? `/XObject<<${im.map((x, i) => `/I${i + 1} ${x} 0 R`).join('')}>>` : ''}>>>>`); kids.push(k);
     }
-    obj(2, `<</Type/Pages/Kids[${kids.map(k => k + ' 0 R').join(' ')}]/Count ${kids.length}>>`); obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(n, `<</Title(${latin(this.title).replace(/([\\()])/g, '\\$1')})/Producer(Rhino-Datei-Editor)>>`); const x = len;
+    obj(2, `<</Type/Pages/Kids[${kids.map(k => k + ' 0 R').join(' ')}]/Count ${kids.length}>>`); obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(n, `<</Title(${latin(this.title).replace(/([\\()])/g, '\\$1')})/Producer(KatiCAD)>>`); const x = len;
     put(`xref\n0 ${n + 1}\n0000000000 65535 f \n`); for (let i = 1; i <= n; i++) put(String(off[i]).padStart(10, '0') + ' 00000 n \n'); put(`trailer\n<</Size ${n + 1}/Root 1 0 R/Info ${n} 0 R>>\nstartxref\n${x}\n%%EOF`);
     const o = new Uint8Array(len); let q = 0; for (const b of parts) { o.set(b, q); q += b.length; } return o;
   }

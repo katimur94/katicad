@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Rhino-Datei-Editor</title>
-<meta name="claude:search" content="Ein 3D-Editor im Browser, der Rhino-Dateien (.3dm) öffnet, bearbeitet und wieder speichert. Aufgebaut wie Rhinoceros: vier Ansichtsfenster, Befehlszeile, Werkzeugleisten, Gumball, Objektfang, Ebenen. Mit Layoutseiten, Details im Maßstab, Druckvorschau und PDF, Bemaßung, Trimmen und Booleschen Operationen. Auf dem Handy mit großem Ansichtsfenster und Vollbild. Auch: 3DM-Viewer, NURBS-CAD, Plotten.">
+<title>KatiCAD</title>
+<meta name="claude:search" content="KatiCAD ist ein 3D-Editor im Browser, der Rhino-Dateien (.3dm) öffnet, bearbeitet und wieder speichert. Aufgebaut wie Rhinoceros: vier Ansichtsfenster, Befehlszeile, Werkzeugleisten, Gumball, Objektfang, Ebenen. Mit Layoutseiten, Details im Maßstab, Druckvorschau und PDF, Bemaßung, Trimmen und Booleschen Operationen. Auf dem Handy mit großem Ansichtsfenster und Vollbild. Auch: 3DM-Viewer, NURBS-CAD, Plotten.">
 <!-- Die importmap sagt dem Browser, wo er die 3D-Bibliothek "three" findet -->
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/"}}</script>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="3DM-Editor"><meta name="theme-color" content="#ececec" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#2b2c2e" media="(prefers-color-scheme:dark)">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="KatiCAD"><meta name="theme-color" content="#ececec" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#2b2c2e" media="(prefers-color-scheme:dark)">
 <style>
 /* Farben: links der Wert für helles, rechts der für dunkles Design */
 :root{color-scheme:light dark;
@@ -50,7 +50,7 @@ input[type=checkbox]{width:auto}input[type=color]{padding:0;width:26px;height:20
 <header id="menu">
  <button id="burger" aria-label="Menü">☰ Menü</button>
  <nav id="menus" aria-label="Hauptmenü"></nav>
- <span id="fname">Rhino-Datei-Editor</span>
+ <span id="fname">KatiCAD</span>
  <button id="mUndo" aria-label="Rückgängig" title="Rückgängig (Strg+Z)"></button><button id="mRedo" aria-label="Wiederherstellen" title="Wiederherstellen (Strg+Y)"></button>
  <button id="mFull" aria-label="Vollbild" title="Vollbild"></button>
  <button id="mSave" title="Speichern (Strg+S)">Speichern</button>
@@ -109,7 +109,7 @@ svg .f{fill:var(--sel)}svg .a{stroke:var(--hot)}svg .p{fill:var(--hot);stroke:no
  <canvas id="gl"></canvas><canvas id="ov" tabindex="-1" aria-label="Ansichtsfenster"></canvas><div id="titles"></div>
  <form id="num" hidden><label for="numv" id="numl"></label><input id="numv" inputmode="decimal" autocomplete="off"><button>OK</button></form>
  <div id="drop" hidden>.3dm-Datei hier loslassen</div>
- <div id="load"><strong>Rhino-Datei-Editor</strong><span id="lmsg">Rhino-Kern wird geladen …</span><progress id="lbar" max="1" value="0"></progress></div>
+ <div id="load"><strong>KatiCAD</strong><span id="lmsg">Rhino-Kern wird geladen …</span><progress id="lbar" max="1" value="0"></progress></div>
  <div id="fab"><button id="ft" aria-label="Werkzeuge ein- oder ausblenden"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><button id="fx" aria-label="Vollbild beenden"><svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button></div>
 </main>
 <nav id="vtab" aria-label="Ansichten"></nav>

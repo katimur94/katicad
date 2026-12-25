@@ -140,7 +140,7 @@ export function addMore(api, def, H) {
   }, { s: 'Rohr um K.' });
 
   // ---- Bemaßung und Beschriftung --------------------------------------------
-  const style = () => { const f = new R.File3dm(), s = new R.DimensionStyle(); s.name = 'Rhino Editor'; f.allDimStyles.add(s); return [f, [...f.allDimStyles][0]]; }, th = c => c.D.dimH ??= c.page ? 2.5 : +(c.step * 5).toPrecision(2);
+  const style = () => { const f = new R.File3dm(), s = new R.DimensionStyle(); s.name = 'KatiCAD'; f.allDimStyles.add(s); return [f, [...f.allDimStyles][0]]; }, th = c => c.D.dimH ??= c.page ? 2.5 : +(c.step * 5).toPrecision(2);
   const dim = kind => async c => {
     let a; for (; ;) { const r = await c.pt('Erster Punkt', { opts: { Texthöhe: fmt(th(c)) } }); if (r.opt) { c.D.dimH = (await c.num('Texthöhe', { def: th(c), min: 1e-9 })).num; continue; } a = r.p; break; } const pl = c.vp.pl, b = (await c.pt('Zweiter Punkt', { base: a, preview: p => [[a, p]] })).p; if (V.dist(a, b) < 1e-9) throw Error('Zwei verschiedene Punkte nötig.'); const d = V.sub(b, a), flat = V.mad(d, pl.z, -V.dot(d, pl.z));
     const ax = p => { if (kind) return V.norm(V.len(flat) > 1e-9 ? flat : pl.x); const m = V.sub(p, V.mid(a, b)), [w, h] = [Math.abs(V.dot(d, pl.x)), Math.abs(V.dot(d, pl.y))], X = Math.abs(V.dot(m, pl.x)) - w / 2, Y = Math.abs(V.dot(m, pl.y)) - h / 2; return w < 1e-9 ? pl.y : h < 1e-9 ? pl.x : X > Y ? pl.y : pl.x; };
