@@ -180,7 +180,7 @@ function rebuild(det = page && detAct ? D.ent.get(detAct)?.det : null) {
   if (b = pack(g.q)) add('iso', stage.batch(b[0], b[1], 1.1));
   if (b = pack(g.p)) add('pts', stage.points(b[0], b[1], 5 * Math.min(2, devicePixelRatio)));
   if (b = pack(g.s.map(x => [x, [1, .85, 0]]))) add('sel', stage.batch(b[0], b[1], 2.6));
-  stage.matOf = matOf; needScene = false; sceneNo++;
+  stage.matOf = matOf; stage.onReady = () => touch(); needScene = false; sceneNo++;
 }
 // Umrisslinien für den Modus "Technisch": hängen von der Blickrichtung ab, also neu rechnen, wenn sie sich ändert
 let sceneNo = 0; function outline(v) {

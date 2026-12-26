@@ -5,7 +5,7 @@
 // hintereinander bemalt, jedes Mal in einem anderen Viertel ("Scissor") und mit
 // einer anderen Kamera. Das ist viel sparsamer als vier getrennte Flächen.
 // ============================================================================
-import { GLSL } from './material.js';
+import { GLSL, NOISE, noiseData } from './material.js';
 import * as T from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -22,10 +22,10 @@ const PLANE = {
 export const VNAMES = { persp: 'Perspektive', top: 'Oben', bottom: 'Unten', front: 'Vorne', back: 'Hinten', right: 'Rechts', left: 'Links' };
 
 // Material für die Ansicht "Gerendert": three.js rechnet Licht und Schatten, unsere Muster (material.js) liefern Farbe, Glanz und Relief
-const patMemo = new WeakMap(), patUni = { unit: { value: 1 } };
+const patMemo = new WeakMap(), patUni = { unit: { value: 1 }, noise: { value: null } };
 function patMat(q, env) {
   let m = patMemo.get(q); if (m) return m; const gl = q.kind === 2 || q.kind === 3; m = new T.MeshStandardMaterial({ color: 0xffffff, roughness: q.rough, metalness: q.kind === 1 ? 1 : 0, side: T.DoubleSide, transparent: gl, opacity: q.kind === 2 ? .22 : q.kind === 3 ? .6 : 1, depthWrite: !gl, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, envMap: env, envMapIntensity: q.kind === 1 ? 1.1 : gl ? .9 : .35 }); if (q.kind === 4) { m.emissive = new T.Color(...q.a); m.emissiveIntensity = .9; }
-  const v4 = (a, w) => ({ value: new T.Vector4(...a, w) }), u = { kA: v4(q.a, q.pat), kB: v4(q.b, q.scale), kD: v4(q.dir, q.rnd), kC: { value: new T.Vector4(...q.cyl) }, kX: { value: q.bump }, kU: patUni.unit };
+  const v4 = (a, w) => ({ value: new T.Vector4(...a, w) }), u = { kA: v4(q.a, q.pat), kB: v4(q.b, q.scale), kD: v4(q.dir, q.rnd), kC: { value: new T.Vector4(...q.cyl) }, kX: { value: q.bump }, kU: patUni.unit, kN: patUni.noise }; if (!patUni.noise.value) { const t = patUni.noise.value = new T.Data3DTexture(noiseData(), NOISE, NOISE, NOISE); t.format = T.RedFormat; t.unpackAlignment = 1; t.minFilter = t.magFilter = T.LinearFilter; t.wrapS = t.wrapT = t.wrapR = T.RepeatWrapping; t.needsUpdate = true; }
   m.onBeforeCompile = s => { Object.assign(s.uniforms, u); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vKp; uniform float kU;').replace('#include <project_vertex>', '#include <project_vertex>\nvKp=(modelMatrix*vec4(transformed,1.)).xyz*kU;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vKp; uniform vec4 kA,kB,kC,kD; uniform float kX;\n' + GLSL).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{ vec3 nw=inverseTransformDirection(normal,viewMatrix),kc; float kr=roughnessFactor; ksurf(int(kA.w),vKp,kD.xyz,kC,kB.w,kA.rgb,kB.rgb,kX,kD.w,length(fwidth(vKp))*.8,3,nw,kc,kr); diffuseColor.rgb=kc; roughnessFactor=kr; normal=normalize((viewMatrix*vec4(nw,0.)).xyz); }'); };
   m.customProgramCacheKey = () => 'kati'; patMemo.set(q, m); return m;
 }
@@ -126,8 +126,13 @@ export class Stage {
   // Material je nach Anzeigemodus
   // Kleine Kunstwelt (heller Himmel, dunkler Boden), die sich in Metall und Glas spiegelt
   env() { if (this._env) return this._env; const g = new T.PMREMGenerator(this.r), sc = new T.Scene(), m = new T.Mesh(new T.SphereGeometry(10, 32, 24), new T.ShaderMaterial({ side: T.BackSide, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying vec3 d;void main(){vec3 n=normalize(d);vec3 c=mix(vec3(.95,.97,1.),vec3(.35,.55,.9),smoothstep(0.,.7,n.y));if(n.y<0.)c=mix(vec3(.6,.6,.56),vec3(.2,.2,.18),smoothstep(0.,-.3,n.y));gl_FragColor=vec4(c,1.);}' })); sc.add(m); this._env = g.fromScene(sc, .02).texture; g.dispose(); return this._env; }
+  // Muster-Shader im Hintergrund vorbereiten (dauert auf Windows ein paar Sekunden). Bis dahin zeigen wir einfache Farben
+  warm(q) {
+    if (this.patWait) return; this.patWait = true; const g = new T.Group(), v = new T.PerspectiveCamera(), geo = new T.PlaneGeometry(1, 1); for (const k of [0, 2]) { const m = new T.Mesh(geo, patMat({ ...q, kind: k }, this.env())); m.receiveShadow = m.castShadow = true; g.add(m); }
+    this.r.compileAsync(g, v, this.scene).catch(x => console.warn('Muster', x)).then(() => { this.patOk = true; geo.dispose(); this.onReady?.(); });
+  }
   meshMat(mode, o, opt, mesh) {
-    if (mode === 'render' && !o.hatch && !o.sel && o.key && this.matOf) { const q = this.matOf(mesh); if (q) { patUni.unit.value = this.unitM || 1; return patMat(q, this.env()); } }
+    if (mode === 'render' && !o.hatch && !o.sel && o.key && this.matOf) { const q = this.matOf(mesh); if (q) { patUni.unit.value = this.unitM || 1; if (this.patOk) return patMat(q, this.env()); this.warm(q); } }
     if (mode === 'tech' || o.hatch) { const k = o.sel ? 0xffc53d : o.hatch ? o.col : opt.bg; return this.mat('b' + k, () => new T.MeshBasicMaterial({ color: k, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); }
     const ren = mode === 'render', c = o.sel ? 0xffc53d : mode === 'arctic' ? 0xf6f6f4 : ren ? o.rcol : o.col, op = mode === 'ghost' ? .4 : mode === 'xray' ? .2 : mode === 'arctic' ? 1 : o.alpha ?? 1;
     return this.mat([ren ? 'r' : 's', c, op, o.flat].join(), () => new T.MeshStandardMaterial({ color: c, roughness: op < 1 ? .15 : ren ? .62 : .8, metalness: 0, side: T.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op === 1, flatShading: !!o.flat, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));

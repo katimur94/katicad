@@ -131,7 +131,7 @@ export async function openStudio(c, tab = 'licht') {
   if (S) { S.tab = tab; draw(); return; } if (!c.solids().length) throw Error('Hier ist noch nichts zum Rendern: Es gibt keine sichtbaren Flächen oder Körper.');
   const v = (c.vp.page ? c.vps[1] : c.vp).clone(), s = settings(c); if (!v.persp && c.vps[1].persp && v.type !== 'top') { /* Ansicht von vorn oder der Seite bleibt parallel */ }
   S = { c, v, s, tab, tr: null, live: true, scene: true, cam: true, light: true, sel: null, look: false, res: [], t0: 0, run: null }; const { h } = c;
-  $('rw').hidden = false; document.body.classList.add('rendering'); build(); draw(); note('Raytracer wird vorbereitet …');
+  $('rw').hidden = false; document.body.classList.add('rendering'); build(); draw(); note('Raytracer wird vorbereitet … Beim ersten Mal dauert das ein paar Sekunden.');
   try { S.tr = await new Tracer().init(); if (!S) return; $('rv').prepend(S.tr.cv); S.tr.cv.id = 'rc'; events(S.tr.cv); loop(S); } catch (x) { console.error(x); note(x.message, true); }
 }
 export function closeStudio() {

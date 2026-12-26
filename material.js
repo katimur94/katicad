@@ -43,47 +43,57 @@ export const guess = name => AUTO.find(([x]) => x.test(name || ''))?.[1] || null
 export const lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
 export const hexRGB = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16));
 
+// --- Zufallswürfel ---------------------------------------------------------------
+// 64 x 64 x 64 Zufallszahlen als 3D-Textur. Die Grafikkarte mischt Nachbarwerte beim Auslesen von selbst,
+// so kostet ein weiches Rauschen einen einzigen Zugriff statt acht Formeln.
+export const NOISE = 64; let cube = null;
+export function noiseData() { if (cube) return cube; cube = new Uint8Array(NOISE ** 3); let s = 1234567; for (let i = 0; i < cube.length; i++) { s = Math.imul(s ^ s >>> 15, 2246822519) + 0x9e3779b9 | 0; let x = Math.imul(s ^ s >>> 13, 3266489917); cube[i] = (x ^ x >>> 16) >>> 0 & 255; } return cube; }
+
 // --- Die Muster als Shader-Programm (GLSL) ------------------------------------
 // uv = Lage auf der Fläche in Metern (u waagerecht, v nach oben), p = Punkt im Raum in Metern.
 // Ergebnis: Farbe, Rauheit und Höhe (daraus wird das Relief). foot = Größe eines Bildpunkts in Metern:
 // Ist ein Pixel größer als das Muster, blenden wir auf die Durchschnittsfarbe über, sonst flimmert es.
+//
+// Wichtig für Windows: Der dortige Übersetzer setzt jede Funktion an jeder Aufrufstelle komplett ein.
+// Deshalb legt jedes Muster zuerst nur fest, WO es Rauschen und Fugen braucht (Teil 1), ausgewertet wird
+// einmal für alle gemeinsam (Teil 2), und erst am Ende mischt jedes Muster seine Farbe (Teil 3).
 export const GLSL = /* glsl */`
+uniform highp sampler3D kN;
 float kh(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.x+p.y)*p.z); }
 float kh2(vec2 p){ return kh(vec3(p,7.31)); }
-float kn(vec3 p){ vec3 i=floor(p),f=p-i; f=f*f*(3.-2.*f); return mix(mix(mix(kh(i),kh(i+vec3(1,0,0)),f.x),mix(kh(i+vec3(0,1,0)),kh(i+vec3(1,1,0)),f.x),f.y),mix(mix(kh(i+vec3(0,0,1)),kh(i+vec3(1,0,1)),f.x),mix(kh(i+vec3(0,1,1)),kh(i+vec3(1,1,1)),f.x),f.y),f.z); }
+float kn(vec3 p){ vec3 i=floor(p),f=p-i; return textureLod(kN,(i+f*f*(3.-2.*f)+.5)/64.,0.).r; }
 float kf(vec3 p){ return kn(p)*.5+kn(p*2.03+5.1)*.25+kn(p*4.01+9.7)*.125+kn(p*8.05+3.3)*.0625+.03; }
 // Unregelmäßige Zellen (Steine, Kies): x = Abstand zum nächsten, y = zum zweitnächsten Kern, z = Zufallszahl der Zelle
-vec3 kv(vec2 p){ vec2 i=floor(p),f=p-i; vec3 r=vec3(9.); for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y),c=i+g; vec2 o=g+.5+.42*(vec2(kh2(c),kh2(c+57.))*2.-1.)-f; float d=length(o); if(d<r.x){ r=vec3(d,r.x,kh2(c+11.)); } else if(d<r.y) r.y=d; } return r; }
+vec3 kv(vec2 p){ vec2 i=floor(p),f=p-i; vec3 r=vec3(9.); for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y),c=i+g; vec2 o=g+.5+.42*(vec2(kh2(c),kh2(c+57.))*2.-1.)-f; float d=length(o); if(d<r.x) r=vec3(d,r.x,kh2(c+11.)); else if(d<r.y) r.y=d; } return r; }
 float kfade(float size,float foot){ return clamp(size/(foot*1.5+1e-9)-.6,0.,1.); }
-// Rechteckraster mit Fuge: liefert 0 in der Fuge, 1 auf dem Stein; id = Nummer des Steins
-float kgrid(vec2 uv,vec2 sz,float off,float gap,out vec2 id){ vec2 q=uv/sz; float r=floor(q.y); q.x+=off*r; id=floor(q); vec2 f=(q-id)*sz; vec2 d=min(f,sz-f); return smoothstep(gap*.35,gap*.75,min(d.x,d.y)); }
 void kpat(int k,vec2 uv,vec3 p,vec3 dir,float s,vec3 a,vec3 b,float rnd,float foot,out vec3 c,inout float ro,out float h){
-  c=a; h=0.; vec2 id; p/=s; uv/=s; foot/=s;
-  if(k==0){ return; }
-  if(k==1){ float g=kf(p*70.); float f=kn(p*210.); h=(g*.0007+f*.0006)*kfade(.01,foot); c=a*(.95+.1*kf(p*.7))*(1.-.12*(.5-f)*kfade(.008,foot)); return; }
-  if(k==2||k==3){ float g=kf(p*1.6),t=kf(p*11.); c=a*(.8+.26*g+.14*t); float po=smoothstep(.78,.86,kn(p*95.))*kfade(.01,foot); c*=1.-.35*po; h=-po*.002+t*.001; ro+=.12*(t-.5);
-    if(k==3){ float m=kgrid(uv,vec2(2.5,1.25),0.,.012,id); c=mix(b,c*(.94+.12*kh2(id)),m); h+=m*.003; vec2 q=(uv/vec2(2.5,1.25)-id)*vec2(2.5,1.25); vec2 e=vec2(min(q.x,2.5-q.x)-.35,min(q.y,1.25-q.y)-.3); float l=smoothstep(.013,.017,length(e)); c*=mix(.35,1.,l); h-=(1.-l)*.008; } return; }
-  if(k==4){ float m=kgrid(uv,vec2(.25,.0833),.5,.012,id),w=kfade(.05,foot),r=kh2(id); vec3 st=a*(.72+.55*r)*(.86+.28*kf(p*34.)); st=mix(st,st*vec3(.62,.6,.64),step(.86,kh2(id+31.))); c=mix(mix(b,a,.82),mix(b*(.8+.4*kn(p*160.)),st,m),w); h=(m*.006+kf(p*90.)*.0015*m)*w; ro=mix(.95,ro,m); return; }
-  if(k==5){ float m=kgrid(uv,vec2(.3),0.,.004,id),w=kfade(.05,foot); c=mix(mix(b,a,.97),mix(b,a*(.965+.07*kh2(id))*(.97+.06*kf(p*6.)),m),w); h=m*.0015*w; ro=mix(.9,ro,m); return; }
-  if(k==6||k==7){ // Holz: Maserung läuft in Richtung dir, Dielen bekommen zusätzlich Stöße
-    vec3 q=p; vec2 g=vec2(dot(p,dir),0.); vec3 t=normalize(abs(dir.z)>.9?cross(dir,vec3(1,0,0)):cross(dir,vec3(0,0,1))),n=cross(dir,t); float x=dot(p,t),y=dot(p,n),m=1.,r=rnd; 
-    if(k==6){ float wd=.14; float ro2=floor(x/wd); float l=g.x/1.9+kh2(vec2(ro2,3.)); vec2 cid=vec2(ro2,floor(l)); r=fract(kh2(cid)+rnd); float fx=x-ro2*wd; float fl=(l-cid.y)*1.9; m=smoothstep(.0008,.0024,min(min(fx,wd-fx),min(fl,1.9-fl))); }
-    float ring=kn(vec3(g.x*.9+r*50.,x*11.+r*20.,y*11.)); float gr=.5+.5*sin((ring*9.+x*30.+r*9.)*2.2); float fine=kn(vec3(g.x*7.+r*31.,x*260.,y*260.)); float w=kfade(.004,foot);
-    vec3 dk=dot(b,b)>0.&&k==7?b:a*.55; c=mix(dk,a,.55+.45*mix(.6,gr,kfade(.03,foot)))*(.82+.3*r)*(1.-.22*(fine-.35)*w); float w2=kfade(.02,foot); c=mix(c,b,(1.-m)*w2*(k==6?1.:0.)); h=(m*.002-fine*.0004*w)*w2; ro+=.12*(fine-.5); return; }
-  if(k==8||k==20){ vec2 sz=vec2(.3,.34); vec2 q=uv/sz; float r=k==8?floor(q.y):0.; q.x+=.5*mod(r,2.)*0.; id=vec2(floor(q.x),r); float x=fract(q.x),y=fract(q.y),w=kfade(.12,foot),z=kh2(id+floor(rnd*97.));
-    float wave=x<.68?sin(x/.68*3.14159):-.55*sin((x-.68)/.32*3.14159); h=(wave*.022+(k==8?(1.-y)*.02:0.))*w; c=a*(.78+.4*z)*(.9+.2*kf(p*18.)); c*=mix(1.,smoothstep(0.,.05,min(x,1.-x))*.45+.55,w); if(k==8) c*=mix(1.,smoothstep(0.,.07,y)*.6+.4,w); return; }
-  if(k==9){ float w=kfade(.02,foot); float g=kf(p*.55),g2=kf(p*4.3+3.); float bl=kn(p*vec3(210.,210.,40.))*.6+kn(p*vec3(90.,90.,20.))*.4; c=mix(a,b,smoothstep(.35,.75,g)*.55)*(.72+.5*g2); c*=mix(1.,.62+.72*bl,w); h=bl*.012*w+g2*.012*kfade(.2,foot); return; }
-  if(k==10){ float m=kgrid(uv,vec2(.2,.1),.5,.007,id),w=kfade(.04,foot); c=mix(mix(b,a,.85),mix(b*.8,a*(.78+.42*kh2(id))*(.85+.3*kf(p*28.)),m),w); h=(m*.006+kf(p*60.)*.002)*w; return; }
-  if(k==11){ vec3 v=kv(uv*34.); float w=kfade(.025,foot); float d=clamp((v.y-v.x)*2.2,0.,1.); c=mix(mix(b,a,.75),mix(b*.5,a*(.6+.8*v.z),smoothstep(0.,.35,d)),w); h=sqrt(d)*.012*w; return; }
-  if(k==12){ float g=kf(p*2.1),t=kf(p*24.); c=mix(b,a,g)*(.65+.7*t); h=t*.02*kfade(.03,foot); return; }
-  if(k==13){ float g=kn(p*230.),w=kfade(.004,foot); c=a*(.86+.25*kf(p*.8))*mix(1.,.6+.85*g,w); h=g*.002*w; return; }
-  if(k==14){ vec3 v=kv(uv*vec2(3.1,4.6)); float d=v.y-v.x,w=kfade(.1,foot),m=smoothstep(.05,.13,d); vec3 st=a*(.62+.7*v.z)*(.78+.42*kf(p*9.)); c=mix(mix(b,a,.85),mix(b*(.85+.3*kn(p*120.)),st,m),w); h=(m*.02+kf(p*14.)*.012*m)*w; return; }
-  if(k==15){ vec3 t=normalize(abs(dir.z)>.9?cross(dir,vec3(1,0,0)):cross(dir,vec3(0,0,1))); float g=kn(vec3(dot(p,dir)*3.,dot(p,t)*900.,dot(p,cross(dir,t))*900.)); float w=kfade(.0015,foot); ro+=.16*(g-.5)*w; c=a*(1.-.1*g*w); return; }
-  if(k==16){ vec2 q=uv*420.; float g=sin(q.x)*sin(q.y),w=kfade(.012,foot); c=a*(.9+.16*kf(p*5.))*(1.+.18*g*w); h=g*.0006*w; return; }
-  if(k==17){ float g=kn(vec3(uv*vec2(60.,340.),1.)),g2=kn(vec3(uv*vec2(340.,60.),4.)); c=mix(b,a,.45+.55*max(g,g2))*(.88+.22*kf(p*3.)); h=g*.0004*kfade(.006,foot); return; }
-  if(k==18){ float g=kf(p*1.4+kf(p*2.7)*1.7),v=1.-smoothstep(0.,.055,abs(g-.5)); float v2=1.-smoothstep(0.,.02,abs(kf(p*3.1+7.)-.52)); c=mix(a*(.94+.08*kf(p*5.)),b,v*.42+v2*.22); return; }
-  if(k==19){ float m=kgrid(uv,vec2(.3,.2),.5,.004,id),w=kfade(.06,foot); float y=fract(uv.y/.2); c=a*(.7+.55*kh2(id))*(.85+.3*kf(p*vec3(30.))); c*=mix(1.,mix(.45,1.,m)*smoothstep(0.,.1,y),w); h=((1.-y)*.008+kf(p*26.)*.003)*w; return; }
-  if(k==21){ h=(kn(vec3(p.xy*2.3,p.z))*.02+kn(vec3(p.xy*7.+3.,1.))*.006)*kfade(.2,foot); return; }
+  c=a; h=0.; p/=s; uv/=s; foot/=s; 
+  // Teil 1: Koordinaten. A = Wolken (grob bis fein), B und C = einfaches Rauschen, gs = Steingröße, gp = Fuge, w = Ausblenden
+  vec3 qa=p,qb=p,qc=p; vec2 gs=vec2(1.),q=uv; float of=0.,gp=0.,ws=.01,cs=0.; vec3 cr=normalize(abs(dir.z)>.9?cross(dir,vec3(1,0,0)):cross(dir,vec3(0,0,1))),cn=cross(dir,cr); float gx=dot(p,dir),wx=dot(p,cr),wy=dot(p,cn),r=rnd,m=1.;
+  if(k==1){ qa*=.7; qb*=210.; qc*=70.; } else if(k==2){ qa*=2.6; qb*=95.; qc*=11.; } else if(k==3){ qa*=2.6; qb*=95.; qc*=11.; gs=vec2(2.5,1.25); gp=.012; ws=1.; }
+  else if(k==4){ qb*=90.; qc*=34.; gs=vec2(.25,.0833); of=.5; gp=.012; ws=.05; } else if(k==5){ qa*=6.; gs=vec2(.3); gp=.004; ws=.05; }
+  else if(k==6||k==7){ if(k==6){ float row=floor(wx/.14),l=gx/1.9+kh2(vec2(row,3.)); r=fract(kh2(vec2(row,floor(l)))+rnd); float fx=wx-row*.14,fl=fract(l)*1.9; m=smoothstep(.0008,.0024,min(min(fx,.14-fx),min(fl,1.9-fl))); } qc=vec3(gx*.9+r*50.,wx*11.+r*20.,wy*11.); qb=vec3(gx*7.+r*31.,wx*260.,wy*260.); ws=.004; }
+  else if(k==8||k==20){ gs=vec2(.3,k==8?.34:1e4); qc*=18.; ws=.12; } else if(k==9){ qa*=.55; qb*=vec3(210.,210.,40.); qc*=4.3; ws=.02; } else if(k==10){ qb*=60.; qc*=28.; gs=vec2(.2,.1); of=.5; gp=.007; ws=.04; }
+  else if(k==11){ cs=34.; ws=.025; } else if(k==12){ qa*=2.1; qb*=60.; qc*=24.; ws=.03; } else if(k==13){ qa*=.8; qb*=230.; ws=.004; } else if(k==14){ q=uv*vec2(.67,1.); cs=4.6; qa*=9.; qb*=120.; qc*=14.; ws=.1; }
+  else if(k==15){ qb=vec3(gx*3.,wx*900.,wy*900.); ws=.0015; } else if(k==16){ qa*=5.; ws=.012; } else if(k==17){ qa*=3.; qb=vec3(uv*vec2(60.,340.),1.); qc=vec3(uv*vec2(340.,60.),4.); ws=.006; } else if(k==18){ qa=p*1.4+kn(p*2.7)*1.7; qc=p*3.1+7.; }
+  else if(k==19){ qb*=26.; qc*=30.; gs=vec2(.3,.2); of=.5; gp=.004; ws=.06; } else if(k==21){ qc=vec3(p.xy*2.3,p.z); qb=vec3(p.xy*7.+3.,1.); ws=.2; }
+  // Teil 2: gemeinsam auswerten
+  float A=kf(qa),B=kn(qb),C=kn(qc),w=kfade(ws,foot); vec2 g=uv/gs; g.x+=of*floor(g.y); vec2 id=floor(g),fr=(g-id)*gs,ed=min(fr,gs-fr); float z=kh2(id+(k==8||k==20?floor(rnd*97.):0.)); if(gp>0.) m=smoothstep(gp*.35,gp*.75,min(ed.x,ed.y)); vec3 v=vec3(0); if(cs>0.) v=kv(q*cs); g-=id;
+  // Teil 3: Farbe und Höhe
+  if(k==1){ h=(C*.0007+B*.0006)*w; c=a*(.95+.1*A)*(1.-.12*(.5-B)*w); }
+  else if(k==2||k==3){ float po=smoothstep(.78,.9,B)*kfade(.01,foot); c=a*(.8+.3*A+.1*C)*(1.-.35*po); h=-po*.002+C*.0006; ro+=.1*(C-.5); if(k==3){ c=mix(b,c*(.94+.12*z),m); h+=m*.003; vec2 e=vec2(ed.x-.35,ed.y-.3); float l=smoothstep(.013,.017,length(e)); c*=mix(.35,1.,l); h-=(1.-l)*.008; } }
+  else if(k==4){ vec3 st=a*(.72+.55*z)*(.84+.3*C); if(kh2(id+31.)>.86) st*=vec3(.62,.6,.64); c=mix(mix(b,a,.82),mix(b*(.8+.4*B),st,m),w); h=(m*.006+B*.0015*m)*w; ro=mix(.95,ro,m); }
+  else if(k==5){ c=mix(mix(b,a,.97),mix(b,a*(.965+.07*z)*(.97+.06*A),m),w); h=m*.0015*w; ro=mix(.9,ro,m); }
+  else if(k==6||k==7){ float gr=.5+.5*sin((C*9.+wx*30.+r*9.)*2.2),w2=kfade(.02,foot); vec3 dk=k==7?b:a*.55; c=mix(dk,a,.55+.45*mix(.6,gr,kfade(.03,foot)))*(.82+.3*r)*(1.-.22*(B-.35)*w); if(k==6) c=mix(c,b,(1.-m)*w2); h=(m*.002-B*.0004*w)*w2; ro+=.12*(B-.5)*w; }
+  else if(k==8||k==20){ float x=g.x,y=g.y,wv=x<.68?sin(x/.68*3.14159):-.55*sin((x-.68)/.32*3.14159); h=wv*.022*w; c=a*(.78+.4*z)*(.9+.2*C)*mix(1.,smoothstep(0.,.05,min(x,1.-x))*.45+.55,w); if(k==8){ h+=(1.-y)*.02*w; c*=mix(1.,smoothstep(0.,.07,y)*.6+.4,w); } }
+  else if(k==9){ c=mix(a,b,smoothstep(.35,.75,A)*.55)*(.74+.46*C)*mix(1.,.62+.72*B,w); h=B*.012*w+C*.012*kfade(.2,foot); }
+  else if(k==10){ c=mix(mix(b,a,.85),mix(b*.8,a*(.78+.42*z)*(.85+.3*C),m),w); h=(m*.006+B*.002)*w; }
+  else if(k==11){ float d=clamp((v.y-v.x)*2.2,0.,1.); c=mix(mix(b,a,.75),mix(b*.5,a*(.6+.8*v.z),smoothstep(0.,.35,d)),w); h=sqrt(d)*.012*w; }
+  else if(k==12){ c=mix(b,a,A)*(.65+.4*C+.3*B); h=(C+B*.4)*.015*w; } else if(k==13){ c=a*(.86+.25*A)*mix(1.,.6+.85*B,w); h=B*.002*w; }
+  else if(k==14){ float mm=smoothstep(.05,.13,v.y-v.x); vec3 st=a*(.62+.7*v.z)*(.78+.42*A); c=mix(mix(b,a,.85),mix(b*(.85+.3*B),st,mm),w); h=(mm*.02+C*.012*mm)*w; }
+  else if(k==15){ ro+=.16*(B-.5)*w; c=a*(1.-.1*B*w); } else if(k==16){ float t=sin(uv.x*420.)*sin(uv.y*420.); c=a*(.9+.16*A)*(1.+.18*t*w); h=t*.0006*w; }
+  else if(k==17){ c=mix(b,a,.45+.55*max(B,C))*(.88+.22*A); h=B*.0004*w; } else if(k==18){ float t=1.-smoothstep(0.,.055,abs(A-.5)),t2=1.-smoothstep(0.,.03,abs(C-.52)); c=mix(a*(.95+.06*B),b,t*.42+t2*.2); }
+  else if(k==19){ c=a*(.7+.55*z)*(.85+.3*C)*mix(1.,mix(.45,1.,m)*smoothstep(0.,.1,g.y),w); h=((1.-g.y)*.008+B*.003)*w; } else if(k==21) h=(C*.02+B*.006)*w;
 }
 // Farbe, Rauheit und Normale eines Flächenpunkts. n = Flächennormale, wird vom Relief leicht gekippt.
 // cyl = Mittelpunkt und Art der Abwicklung: 0 = ebene Fläche, 1 = rund um eine senkrechte Achse (Schacht), 2 = rund um dir (Rohr)
