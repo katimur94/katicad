@@ -174,7 +174,7 @@ async function loop(st) {
       if (tr.n < 1500) { const n = await tr.step(moving ? 40 : 22); if (S !== st) return; const now = performance.now(); if (n > shown && (moving || n < 5 || now - tShow > Math.min(1500, 160 + n * 4)) || st.tone) { if (n) { tr.show(tone(s)); shown = n; tShow = now; st.tone = false; } } $('rs').textContent = moving ? 'Vorschau' : `Vorschau ${tr.n} von 1500`; }
       else { if (st.tone) { st.tone = false; tr.show(tone(s)); } else await new Promise(r => setTimeout(r, 60)); }
       if (moving) { const dt = tr.cost * W * H; st.lo = Math.max(.12, Math.min(.75, (st.lo || .4) * Math.min(1.15, Math.max(.8, Math.sqrt(38 / Math.max(6, dt)))))); }
-      await new Promise(r => requestAnimationFrame(r));
+      await new Promise(r => { const t = setTimeout(r, 70); requestAnimationFrame(() => { clearTimeout(t); r(); }); });      // nicht nur auf den Bildschirm warten: verdeckte Fenster bekommen kaum noch Bilder
     } catch (x) { if (S !== st) return; console.error(x); note(x.message || String(x), true); st.live = false; }
   }
 }
