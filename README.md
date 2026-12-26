@@ -26,3 +26,9 @@ Deine Dateien bleiben auf deinem Gerät. Es wird nichts hochgeladen.
 [rhino3dm](https://github.com/mcneel/rhino3dm) (MIT), [three.js](https://github.com/mrdoob/three.js) (MIT), [manifold](https://github.com/elalish/manifold) (Apache 2.0).
 
 Kein Produkt von Robert McNeel & Associates. Rhino und Rhinoceros sind deren Marken.
+
+## Rendern
+
+KatiCAD hat einen eigenen Raytracer (Path Tracing auf der Grafikkarte, WebGL2): Sonnenstand nach Ort, Datum und Uhrzeit,
+Wolken, Glas, Spiegelungen, leuchtende Lampen, Schnitte durchs Modell, Schärfentiefe. Rund 60 Materialien mit echten Maßen,
+die an den Ebenennamen erkannt oder von Hand zugewiesen werden. Bilder bis A3 in Druckqualität. Alles rechnet auf dem eigenen Gerät.

@@ -88,3 +88,15 @@ export function writePages(R, f, pages) {
     const q = v.viewport; q.id = p.id; q.changeToParallelProjection(true); q.setCameraLocation(P([p.w / 2, p.h / 2, 100])); q.setCameraDirection(P([0, 0, -100])); q.setCameraUp(P([0, 1, 0])); q.setFrustum(-p.w * .55, p.w * .55, -p.h * .55, p.h * .55, 1, 1000); if (!old) f.views.add(v);
   });
 }
+
+// Benannte Ansichten ("NamedView" in Rhino) lesen und schreiben. Unveränderte bleiben genau so, wie Rhino sie gespeichert hat
+export function readViews(R, f) {
+  const out = []; for (let i = 0; i < f.namedViews.count; i++) try {
+    const w = f.namedViews.get(i), q = w.viewport, loc = A(q.cameraLocation), z = V.norm(V.mul(A(q.cameraDirection), -1)), v = new Viewport('persp', 'shade'); if (!q.isPerspectiveProjection) { v.setType('top'); v.setPlane(A(q.cameraX), A(q.cameraY), z); v.size = (q.frustumTop - q.frustumBottom) / 2; v.target = A(q.targetPoint); } else { const D = Math.max(1e-6, V.dist(loc, A(q.targetPoint))) || 100; v.fov = 2 * Math.atan(q.frustumTop / q.frustumNear) * 180 / Math.PI; v.az = Math.atan2(z[1], z[0]); v.el = Math.asin(Math.max(-1, Math.min(1, z[2]))); v.target = V.mad(loc, z, -D); v.size = D * Math.tan(v.fov * Math.PI / 360); }
+    v.name = w.name; out.push({ name: w.name || 'Ansicht ' + (i + 1), v, orig: i });
+  } catch { } return out;
+}
+export function writeViews(R, f, views, diag) {
+  const n = f.namedViews.count; if (!views || views.length === n && views.every((w, i) => w.orig === i)) return; const old = []; for (let i = 0; i < n; i++) old.push(f.namedViews.get(i)); f.namedViews.clear();
+  for (const w of views) { if (w.orig !== undefined && old[w.orig]) { f.namedViews.add(old[w.orig]); continue; } const i = new R.ViewInfo(), v = w.v.clone(); if (!(v.rect?.w > 0)) v.rect = { x: 0, y: 0, w: 1600, h: 1000 }; i.name = w.name; setCamera(i.viewport, v, diag); if (v.persp) i.viewport.targetPoint = P(v.target); f.namedViews.add(i); }
+}

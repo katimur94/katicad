@@ -9,11 +9,15 @@
 //   layout3dm.js Layoutseiten und Details im Rhino-Dateiformat
 //   print.js     Druckvorschau und PDF
 //   text.js      Planschrift: laden, ausmessen, lesbar ausrichten
+//   studio.js    Renderfenster, Materialien zuweisen, Kamera und Sonnenstand
+//   render.js    der Raytracer (Lichtrechnung auf der Grafikkarte)
+//   material.js  Materialbibliothek mit den Mustern (Klinker, Holz, Beton …)
 // ============================================================================
 import { setRhino, buildParts, P, A, V, applyX, curveLength, meshAreaVolume, closedMesh, crease, silhouette } from './geo.js';
 import { Viewport, Stage, MODES, VNAMES, T } from './view.js';
 import { makeCommands, MENUS, TABS, SIDE, MOBILE, icon, beispiel } from './commands.js';
-import { makeDetail, readDetail, readPages, writePages } from './layout3dm.js';
+import { makeDetail, readDetail, readPages, writePages, readViews, writeViews } from './layout3dm.js';
+import { openStudio, closeStudio, studioOpen, studioBack, matPanel, collect, settings, sunAt, saveView, parseMat, rhinoMat, DEF, KEY } from './studio.js';
 import { PDF, CanvasPainter, drawView, drawSheet, ink } from './print.js';
 import { FONT, CAP, LINE, loadFonts, clean, textWidth, frame as textFrame, corners } from './text.js';
 
@@ -141,6 +145,10 @@ let needScene = true, needDraw = true;
 const touch = (scene = false) => { if (scene) needScene = true; needDraw = true; };
 // Dunkle Ebenenfarben auf dunklem Hintergrund aufhellen (nur in der Anzeige, die Datei bleibt, wie sie ist)
 const onDark = c => { const l = lum(c); if (l < .16) return { r: 232, g: 233, b: 235 }; if (l > .45) return c; const k = .5 / l; return { r: Math.min(255, c.r * k), g: Math.min(255, c.g * k), b: Math.min(255, c.b * k) }; };
+let rtNo = -1, rtMap = null; function matOf(m) {              // Materialdaten eines Bauteils, einmal je Änderung am Dokument berechnet
+  if (rtNo !== docNo || !rtMap) { rtNo = docNo; const sc = collect(api, settings(api)); rtMap = new Map(sc.keys.map((k, i) => [k, sc.insts[i]])); const s = settings(api), u = s.sky === 3 ? null : sunAt(s.place, s.date, s.hour, s.north); stage.sunDir = u && u.el > .12 ? u.dir : [-.5, -.62, .95]; stage.shadowOld = true; stage.unitM = uf() / 1000; }
+  return rtMap.get(m.userData.key);
+}
 let sceneFlt = '', sceneIs = shownModel;                  // welcher Teil des Modells gerade auf der Grafikkarte liegt
 function rebuild(det = page && detAct ? D.ent.get(detAct)?.det : null) {
   sceneFlt = det?.hide?.join() || ''; sceneIs = sceneFlt ? inDetail(det) : shownModel;
@@ -151,8 +159,8 @@ function rebuild(det = page && detAct ? D.ent.get(detAct)?.det : null) {
     if (!sceneIs(e)) continue; const s = segs(e), on = sel.has(e.id) && !paper, col = colorOf(e), lc = lin(col, locked(e)), fd = partSize(e);
     if (on) { g.s.push(s.c, s.d); g.q.push([s.i, [1, .85, 0]]); } else { (e.geo instanceof R.AnnotationBase ? g.n : g.c).push([s.c, lc]); g.d.push([s.d, lc, fd]); g.i.push([s.i, lc, fd * .7]); }
     g.p.push([s.p, on ? [1, .75, 0] : lc]);
-    parts(e).forEach((q, k) => {
-      if (!q.idx.length) return;
+    let nr = 0; parts(e).forEach((q, k) => {
+      if (!q.idx.length) return; const solid = e.type !== 'Hatch' && !q.note && !(q.flat && isFill(e)), key = solid ? e.id + '/' + nr++ : '';
       let m = (e.meshes ||= [])[k];
       if (!m || m.O !== O) {                            // Dreiecke einmal zur Grafikkarte schicken, danach wiederverwenden
         const geo = new T.BufferGeometry(), a = new Float32Array(q.pos.length); for (let i = 0; i < a.length; i++) a[i] = q.pos[i] - O[i % 3];
@@ -161,7 +169,7 @@ function rebuild(det = page && detAct ? D.ent.get(detAct)?.det : null) {
         m = e.meshes[k] = new T.Mesh(geo); m.O = O; m.matrixAutoUpdate = false;
       }
       let mc = q.color ? colorOf(q.color, col) : col; if (locked(e) && !paper) mc = { r: 150, g: 154, b: 159 }; else if (lum(mc) < .1 && e.type !== 'Hatch' && !q.note) mc = { r: 205, g: 208, b: 212 };
-      m.userData = { alpha: alphaOf(e), col: rgb(mc), rcol: rgb(matColor(q.color || e) || (q.color ? colorOf(q.color, col) : col)), sel: on, id: e.id, hatch: e.type === 'Hatch' || !!q.note || (q.flat && isFill(e)) }; stage.objs.add(m);
+      m.userData = { alpha: alphaOf(e), col: rgb(mc), rcol: rgb(matColor(q.color || e) || (q.color ? colorOf(q.color, col) : col)), sel: on, id: e.id, key, hatch: e.type === 'Hatch' || !!q.note || (q.flat && isFill(e)) }; stage.objs.add(m);
     });
   }
   const pack = src => { let n = 0; for (const [a] of src) n += a.length; if (!n) return null; const p = new Float32Array(n), c = new Float32Array(n), f = new Float32Array(n / 6); let o = 0; for (const [a, k, d = 1e9] of src) { p.set(a, o); for (let i = 0; i < a.length; i++) c[o + i] = k[i % 3]; f.fill(d, o / 6, (o + a.length) / 6); o += a.length; } return [p, c, f]; };
@@ -172,7 +180,7 @@ function rebuild(det = page && detAct ? D.ent.get(detAct)?.det : null) {
   if (b = pack(g.q)) add('iso', stage.batch(b[0], b[1], 1.1));
   if (b = pack(g.p)) add('pts', stage.points(b[0], b[1], 5 * Math.min(2, devicePixelRatio)));
   if (b = pack(g.s.map(x => [x, [1, .85, 0]]))) add('sel', stage.batch(b[0], b[1], 2.6));
-  needScene = false; sceneNo++;
+  stage.matOf = matOf; needScene = false; sceneNo++;
 }
 // Umrisslinien für den Modus "Technisch": hängen von der Blickrichtung ab, also neu rechnen, wenn sie sich ändert
 let sceneNo = 0; function outline(v) {
@@ -225,13 +233,14 @@ function select(ids, mode = 'set') {
 
 // ------------------------------------------------------------ Laden/Neu -----
 function loadBytes(bytes, name) {
-  $('hello').hidden = true;
+  $('hello').hidden = true; while (studioOpen() && closeStudio()) { }
   const f = R.File3dm.fromByteArray(bytes); if (!f) throw Error('Das ist keine lesbare Rhino-Datei (.3dm).');
   docNo++; penMemo.clear(); fillMemo.clear(); glassMemo.clear();
   D = { file: f, base: bytes, name, ent: new Map(), child: new Map(), idefs: new Map(), layers: [], groups: f.allGroups.count, unit: f.settings.modelUnitSystem.value, pages: readPages(R, f), notes: safe(() => f.notes.notes, '') || '', cur: 0, ver: f.archiveVersion };
   const idx = new Map();
-  for (const l of f.layers) { idx.set(l.id, D.layers.length); D.layers.push({ id: l.id, name: l.name, col: l.color, vis: l.isVisible, lock: l.isLocked, pid: l.parentLayerId, mat: l.renderMaterialIndex, par: -1, pw: l.plotWeight, file: true, del: false }); }
+  for (const l of f.layers) { idx.set(l.id, D.layers.length); D.layers.push({ id: l.id, name: l.name, col: l.color, vis: l.isVisible, lock: l.isLocked, pid: l.parentLayerId, mat: l.renderMaterialIndex, par: -1, pw: l.plotWeight, file: true, del: false, km: safe(() => l.getUserString(KEY), '') || '' }); }
   D.layers.forEach(l => l.par = idx.get(l.pid) ?? -1);
+  D.views = safe(() => readViews(R, f), []); const st = safe(() => { const q = f.strings; for (let i = 0; i < q.count; i++) if (q.getKey(i) === 'KatiCAD\\Studio' || q.getKey(i) === 'KatiCAD.Studio') return JSON.parse(q.getValue(i)); }, null); if (st) D.rt = { ...DEF, ...st };
   if (!D.layers.length) D.layers.push(mkLayer('Standard', { r: 0, g: 0, b: 0, a: 255 }));
   D.cur = Math.max(0, idx.get(safe(() => f.settings.currentLayerId, '')) ?? 0); if (D.layers[D.cur]?.lock || !layerOn(D.cur)) D.cur = Math.max(0, D.layers.findIndex((l, i) => layerOn(i)));
   for (const d of f.allInstanceDefinitions) D.idefs.set(d.id, { name: d.name, ids: d.getObjectIds() });
@@ -250,7 +259,7 @@ function loadBytes(bytes, name) {
   if (O.some(Boolean)) log('Modell liegt weit weg vom Nullpunkt (z. B. Landeskoordinaten). Die Koordinaten bleiben exakt.');
   touch(true); layout(); panels(); status(); title();
 }
-const mkLayer = (name, col, par = -1) => ({ id: null, name, col, vis: true, lock: false, par, mat: -1, pw: 0, file: false, del: false });
+const mkLayer = (name, col, par = -1) => ({ id: null, name, col, vis: true, lock: false, par, mat: -1, pw: 0, file: false, del: false, km: '' });
 function newDoc() { const f = new R.File3dm(); f.settings.modelUnitSystem = R.UnitSystem.Millimeters; [['Ebene 01', 0, 0, 0], ['Ebene 02', 255, 0, 0], ['Ebene 03', 0, 0, 255], ['Ebene 04', 0, 127, 0]].forEach(([n, r, g, b]) => f.layers.addLayer(n, { r, g, b, a: 255 })); return v8(f); }
 function v8(f) { const o = new R.File3dmWriteOptions(); o.version = 8; return f.toByteArray(o); }
 
@@ -259,17 +268,18 @@ function v8(f) { const o = new R.File3dmWriteOptions(); o.version = 8; return f.
 // keine Dinge, die dieser Editor gar nicht kennt (Layouts, Lichter, Materialien …).
 // only = nur diese Objekte schreiben (für "ExportierenAuswahl")
 function toBytes(version = 8, only = null) {
-  const f = R.File3dm.fromByteArray(D.base), real = [];
+  const f = R.File3dm.fromByteArray(D.base), real = [], mats = new Map(); for (let i = 0; i < f.allMaterials.count; i++) safe(() => { const m = f.allMaterials.findIndex(i); if (m.getUserString(KEY)) mats.set(m.getUserString(KEY), i); });
+  const matNo = txt => { const q = txt && parseMat(txt); if (!q) return -1; if (!mats.has(txt)) { const i = f.allMaterials.count; f.allMaterials.add(rhinoMat(R, q, txt)); mats.set(txt, i); } return mats.get(txt); };
   f.settings.modelUnitSystem = R.UnitSystem[UN[D.unit]] || f.settings.modelUnitSystem; if (D.notes !== (safe(() => f.notes.notes, '') || '')) f.notes.notes = D.notes;
   D.layers.forEach((l, i) => {
     let L; if (l.file) L = f.layers.get(i); else { const p = l.par >= 0 ? real[l.par] : null; p ? f.layers.addLayer(l.name, l.col, p) : f.layers.addLayer(l.name, l.col); L = f.layers.get(i); }
     if (L.name !== l.name) L.name = l.name; if (rgb(L.color) !== rgb(l.col)) L.color = l.col;
     if (L.isVisible !== l.vis) { L.isVisible = l.vis; if (l.par >= 0) L.setPersistentVisibility(l.vis); }
     if (L.isLocked !== l.lock) { L.isLocked = l.lock; if (l.par >= 0) L.setPersistentLocking(l.lock); }
-    if (L.plotWeight !== l.pw) L.plotWeight = l.pw; real[i] = L.id;
+    if (L.plotWeight !== l.pw) L.plotWeight = l.pw; if (l.km !== undefined && l.km !== (safe(() => L.getUserString(KEY), '') || '')) { L.setUserString(KEY, l.km); const k = matNo(l.km); if (k >= 0) L.renderMaterialIndex = k; } real[i] = L.id;
   });
   for (const e of D.ent.values()) if (e.det && !e.orig) { const no = new Set(e.det.hide || []); D.layers.forEach((l, i) => { if (l.del) return; const L = f.layers.get(i); if (no.has(i)) L.setPerViewportVisible(e.id, false); else if (safe(() => L.hasPerViewportSettings(e.id), false)) L.setPerViewportVisible(e.id, true); }); }
-  writePages(R, f, D.pages);
+  writePages(R, f, D.pages); safe(() => writeViews(R, f, D.views, diag)); if (D.rt) safe(() => f.strings.setString('KatiCAD.Studio', JSON.stringify(D.rt)));
   if (!f.allHatchPatterns.count && [...D.ent.values()].some(e => e.type === 'Hatch' && !e.orig)) { const h = new R.HatchPattern(); h.name = 'Solid'; f.allHatchPatterns.add(h); }
   safe(() => { f.settings.currentLayerId = real[D.cur]; });
   while (f.allGroups.count < D.groups) f.allGroups.addGroup();
@@ -277,7 +287,7 @@ function toBytes(version = 8, only = null) {
   // Texte und Maße brauchen einen Stil in der Datei, sonst setzt Rhino ihre Höhe auf 1 zurück
   const styled = g => { if (!(g instanceof R.AnnotationBase) || [...f.allDimStyles].some(q => q.id === g.dimensionStyleId)) return g; let own = [...f.allDimStyles].find(q => q.name === 'KatiCAD'); if (!own) { const s = new R.DimensionStyle(); s.name = 'KatiCAD'; f.allDimStyles.add(s); own = [...f.allDimStyles].find(q => q.name === 'KatiCAD'); } const c = g.duplicate(), th = g.textHeight, a = safe(() => g.arrowSize, 0), la = safe(() => g.leaderArrowSize, 0); c.dimensionStyleId = own.id; c.textHeight = th;                     // eigener Stil mit Faktor 1; fremde Stile vergrößern Texte im Modell oft (z. B. „Millimeter Small“ × 10)
     if (g instanceof R.TextEntity) { c.textVerticalAlignment = g.textVerticalAlignment; c.textHorizontalAlignment = g.textHorizontalAlignment; } if (a) c.arrowSize = a; if (la) c.leaderArrowSize = la; return c; };
-  for (const e of D.ent.values()) if (!e.orig && (!only || only.has(e.id))) f.objects.add(styled(e.geo), e.attr);
+  for (const e of D.ent.values()) if (!e.orig && (!only || only.has(e.id))) { let a = e.attr; const k = matNo(a.getUserString(KEY)); if (k >= 0) { a = a.duplicate(); a.materialSource = R.ObjectMaterialSource.MaterialFromObject; a.materialIndex = k; } f.objects.add(styled(e.geo), a); }
   if (only) for (const id of D.orig.keys()) if (!only.has(id) && D.ent.get(id)?.orig) f.objects.delete(id);
   for (let i = D.layers.length - 1; i >= 0; i--) if (D.layers[i].del) f.layers.delete(i);     // Ebenen zuletzt, weil sich dadurch die Nummern verschieben
   const o = new R.File3dmWriteOptions(); o.version = version; const b = f.toByteArray(o); if (!b || !b.length) throw Error('Schreiben fehlgeschlagen.'); return b;
@@ -675,7 +685,8 @@ const ox = ov.getContext('2d'); let W = 0, H = 0, dpr = 1;
 const inPoly = (p, x, y) => p.every((a, i) => { const b = p[(i + 1) % p.length]; return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0; }) || p.every((a, i) => { const b = p[(i + 1) % p.length]; return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) <= 0; });
 function textBox(v, t) { const f = textFrame(v, t); if (!f || f.h < 2) return null; const p = corners(f, .35); return (x, y) => inPoly(p, x, y); }
 function drawText(v, t, col, halo) {                    // Text liegt schräg im Raum: Zeichenfläche passend verzerren
-  const f = textFrame(v, t); if (!f || f.h < 3.2) return; ox.font = `${t.bold ? '600 ' : ''}100px ${FONT}`; ox.fontKerning = 'none'; ox.textAlign = ['left', 'center', 'right'][f.ha]; ox.textBaseline = 'alphabetic'; ox.lineJoin = 'round';
+  const f = textFrame(v, t); if (!f || f.h < 3.2 || f.h > v.rect.h * .6) return;                    // zu klein zum Lesen, oder direkt vor der Kamera und dadurch riesig
+  ox.font = `${t.bold ? '600 ' : ''}100px ${FONT}`; ox.fontKerning = 'none'; ox.textAlign = ['left', 'center', 'right'][f.ha]; ox.textBaseline = 'alphabetic'; ox.lineJoin = 'round';
   for (const l of f.lines) { ox.save(); ox.transform(f.X[0] * CAP / 100, f.X[1] * CAP / 100, -f.U[0] * CAP / 100, -f.U[1] * CAP / 100, f.a[0] + f.U[0] * l.k, f.a[1] + f.U[1] * l.k); if (halo) { ox.strokeStyle = halo; ox.lineWidth = 34; ox.strokeText(l.s, 0, 0); } ox.fillStyle = col; ox.fillText(l.s, 0, 0); ox.restore(); }
 }
 // Texte und Textpunkte einer Ansicht
@@ -753,7 +764,7 @@ function openPage(id) {
 function fitPage() { const p = curPage(), v = vps[4]; v.target = [p.w / 2, p.h / 2, 0]; v.size = Math.max(p.h / 2, p.w / 2 * H / W) * (isPhone() ? 1.04 : 1.08); layout(); }
 function toggleMax(i) { if (page) return; act = i; max = max < 0 ? i : -1; layout(); }
 function frame() {
-  if (D && stage && (needDraw || needScene)) { needDraw = false; if (needScene) rebuild(); const dark = isDark(), bg = dark ? 0x23272d : 0xeceff2, sky = dark ? [0x39414b, 0x1b1f24] : [0xf7f9fb, 0xcfd7df], pg = curPage();
+  if (D && stage && !studioOpen() && (needDraw || needScene)) { needDraw = false; if (needScene) rebuild(); const dark = isDark(), bg = dark ? 0x23272d : 0xeceff2, sky = dark ? [0x39414b, 0x1b1f24] : [0xf7f9fb, 0xcfd7df], pg = curPage();
     if (pg) { placeDetails(); paintSheet(vps[4], pg); if (needScene) rebuild(); const a = vps[4].toScreen([0, pg.h, 0]), b = vps[4].toScreen([pg.w, 0, 0]); stage.fill(0, 0, W, H, dark ? 0x1b1e22 : 0xd3d9df); stage.fill(a[0], a[1], b[0] - a[0], b[1] - a[1], 0xffffff); const live = actDet(); if (live) { outline(live.det.vp); stage.render([live.det.vp], O, diag, { bg: 0xffffff, grid: false, iso: set.iso, edges: set.edges }); } }
     else { shown().forEach(i => outline(vps[i])); stage.render(shown().map(i => vps[i]), O, diag, { bg, sky, grid: set.grid, iso: set.iso, edges: set.edges }); }
     overlay(); }
@@ -782,11 +793,11 @@ function status() {
 }
 
 // ---------------------------------------------------------- Bedienfelder ----
-const PT = { props: 'Eigenschaften', layers: 'Ebenen', view: 'Anzeige', notes: 'Notizen' };
+const PT = { props: 'Eigenschaften', layers: 'Ebenen', mat: 'Material', view: 'Anzeige', notes: 'Notizen' };
 function showTab(k) { ptab = k; if (isPhone()) $('pan').classList.add('show'); panels(); }
 let pT = 0; function panels() { cancelAnimationFrame(pT); pT = requestAnimationFrame(drawPanels); }
 function drawPanels() {
-  if (!D) return; $('ptabs').replaceChildren(...Object.entries(PT).map(([k, t]) => h('button', { role: 'tab', class: k === ptab ? 'on' : '', onclick: () => showTab(k) }, t)), h('button', { id: 'pclose', onclick: () => $('pan').classList.remove('show'), 'aria-label': 'Schließen' }, '✕')); const b = $('pbody'), st = b.scrollTop; fill(b, { props: pProps, layers: pLayers, view: pView, notes: pNotes }[ptab]()); b.scrollTop = st; tools(); status();
+  if (!D) return; $('ptabs').replaceChildren(...Object.entries(PT).filter(([k]) => k !== 'notes' || ptab === 'notes').map(([k, t]) => h('button', { role: 'tab', class: k === ptab ? 'on' : '', onclick: () => showTab(k) }, t)), h('button', { id: 'pclose', onclick: () => $('pan').classList.remove('show'), 'aria-label': 'Schließen' }, '✕')); const b = $('pbody'), st = b.scrollTop; fill(b, { props: pProps, layers: pLayers, mat: pMat, view: pView, notes: pNotes }[ptab]()); b.scrollTop = st; tools(); status();
 }
 const row = (l, ...k) => h('div', { class: 'row' }, h('span', {}, l), ...k), hex = c => '#' + rgb(c).toString(16).padStart(6, '0'), unhex = s => ({ r: parseInt(s.slice(1, 3), 16), g: parseInt(s.slice(3, 5), 16), b: parseInt(s.slice(5, 7), 16), a: 255 });
 const editSel = (label, f) => commit(label, selected().map(e => ({ b: e, a: withAttr(e, f) })));
@@ -998,7 +1009,11 @@ function pLayers() {
 }
 function pView() {
   const v = actDet()?.det.vp || vps[act], ck = (k, t) => h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'v-' + k, checked: !!set[k], onchange: e => { set[k] = e.target.checked; saveSet(); touch(); } }), t);
-  return [h('h3', {}, `Anzeigemodus: ${v.name}`), ...Object.entries(MODES).map(([k, t]) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'vm', id: 'vm-' + k, checked: v.mode === k, onchange: () => { v.mode = k; touch(); } }), t)), h('div', { class: 'btns' }, h('button', { onclick: () => { vps.forEach(q => q.mode = v.mode); touch(); } }, 'Auf alle Ansichten')), h('h3', {}, 'Sichtbar'), ck('grid', 'Raster und Achsen'), ck('iso', 'Isokurven und Netzlinien'), ck('edges', 'Flächenkanten')];
+  return [h('h3', {}, `Anzeigemodus: ${v.name}`), ...Object.entries(MODES).map(([k, t]) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'vm', id: 'vm-' + k, checked: v.mode === k, onchange: () => { v.mode = k; touch(); } }), t)), h('div', { class: 'btns' }, h('button', { onclick: () => { vps.forEach(q => q.mode = v.mode); touch(); } }, 'Auf alle Ansichten')), h('h3', {}, 'Sichtbar'), ck('grid', 'Raster und Achsen'), ck('iso', 'Isokurven und Netzlinien'), ck('edges', 'Flächenkanten'), v.persp && !page && [h('h3', {}, 'Kamera'), row('Brennweite', h('select', { id: 'pfov', onchange: e => { api.fov(+e.target.value); } }, ...[14, 18, 24, 28, 35, 45, 50, 85, 120].map(m => h('option', { value: m, selected: Math.abs(12 / Math.tan(v.fov * Math.PI / 360) - m) < 2 }, m + ' mm')))), h('div', { class: 'btns' }, h('button', { onclick: () => run('Kamera') }, 'Standpunkt setzen'), h('button', { onclick: () => run('AnsichtSpeichern') }, 'Ansicht merken'))], D.views?.length > 0 && !page && [h('h3', {}, 'Gespeicherte Ansichten'), h('div', { class: 'vlist' }, D.views.map((w, i) => h('div', {}, h('button', { class: 'nm', onclick: () => { const q = vps[1], rc = q.rect, md = q.mode; Object.assign(q, w.v.clone(), { rect: rc, mode: md }); act = 1; if (max >= 0) max = 1; layout(); } }, w.name), h('button', { class: 'x', 'aria-label': w.name + ' löschen', onclick: () => { D.views.splice(i, 1); api.dirty(); panels(); } }, '✕'))))]];
+}
+function pMat() {
+  const ids = selected().filter(e => !e.space && parts(e).some(q => q.idx.length)).map(e => e.id), v = vps[act]; if (page) return [h('p', { class: 'hint' }, 'Materialien gibt es im Modell. Unten auf eine Ansicht tippen.')];
+  return [!ids.length && h('p', { class: 'hint' }, 'Gilt für die aktuelle Ebene. Wähle Objekte aus, um einzelne Teile zu ändern.'), matPanel(api, ids.length ? { ids } : { layer: D.cur }, () => panels()), h('div', { class: 'btns' }, v.mode !== 'render' && v.persp && h('button', { onclick: () => api.mode('render') }, 'In der Ansicht zeigen'), h('button', { class: 'go', onclick: () => run('Rendern') }, 'Rendern'))];
 }
 function pNotes() { return [h('h3', {}, 'Notizen in der Datei'), h('textarea', { id: 'pnotes', rows: 12, onchange: e => { D.notes = e.target.value; changed(); } }, D.notes)]; }
 function textDialog(t, val, ok) { const d = $('dlg'), i = h('input', { id: 'txt', value: val, 'aria-label': t }), go = () => { const s = i.value.trim(); d.close(); if (s) ok(s); }; i.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } }; d.replaceChildren(h('h2', {}, t), i, h('div', { class: 'btns' }, h('button', { onclick: () => d.close() }, 'Abbrechen'), h('button', { class: 'go', onclick: go }, 'OK'))); d.showModal(); i.select(); }
@@ -1007,6 +1022,11 @@ export const svg = s => { const t = document.createElement('template'); t.innerH
 // ------------------------------- Schnittstelle, die alle Befehle benutzen ---
 const api = {
   get O() { return O; }, get diag() { return diag; },
+  // Für den Raytracer (studio.js): alle sichtbaren Körper samt Farbe und Material
+  matColor, colorOf, fileMat: e => safe(() => { const own = e.attr.materialSource.value === R.ObjectMaterialSource.MaterialFromObject.value, i = own ? e.attr.materialIndex : D.layers[e.layer].mat; return i < 0 ? null : D.file.allMaterials.findIndex(i); }, null),
+  svg, panels: () => panels(), get views() { return D.views; }, dirty() { dirty = true; autosave(); title(); }, get ext() { return bbox([...D.ent.values()].filter(shownModel)); }, studio: tab => openStudio(api, tab), saveView: v => { saveView(api, v); panels(); }, fov: mm => { const v = vps[act].persp ? vps[act] : vps[1], D0 = v.dist; v.fov = 2 * Math.atan(12 / mm) * 180 / Math.PI; v.size = D0 * Math.tan(v.fov * Math.PI / 360); touch(); },
+  layerCount: i => { let n = 0; for (const e of D.ent.values()) if (e.layer === i) n++; return n; },
+  solids() { const out = []; for (const e of D.ent.values()) if (shownModel(e) && e.type !== 'Hatch') for (const q of parts(e)) if (q.idx.length && !q.note && !(q.flat && isFill(e))) out.push({ e, q }); return out; },
   get R() { return R; }, get D() { return D; }, get vps() { return vps; }, get act() { return act; }, get vp() { return vps[act]; }, set, V, P, A, h, fmt, unit, log, list, selected, select, visible, locked, pickable, isCurve, parts, bbox, commit, xform, xchanges, mkEntry, newAttr, withAttr, ghost, moveGhost, run, toggle, touch, cvOn, curveLength, meshAreaVolume, buildParts, ctx, layout, ask,
   v8, get page() { return page; }, get pages() { return D.pages; }, get step() { return step(); }, uf, dets, setDet, scaleOf, actDet, openPage, fitDetail, mkDet, titleBlock, layoutDialog, doPrint, fullscreen, fitPage, form, field, opt, memo, today, curPage, makePDF, PS, saveAs, saveFile, toBytes, toSpace, closedMesh, crease, num, msg, busy, shownModel, layerOn, textDialog, editLayers, stage: () => stage, get lastPt() { return lastPt; },
   // Punkt abfragen; liefert { p } oder { num } oder { opt } oder { enter }
@@ -1017,6 +1037,7 @@ const api = {
   add(label, geos, like) { const es = (Array.isArray(geos) ? geos : [geos]).filter(Boolean).map(g => mkEntry(g, newAttr(like))); if (!es.length) { log('Daraus lässt sich nichts erzeugen.'); return []; } if (locked(es[0]) || !visible(es[0])) log('Hinweis: Die aktuelle Ebene ist gesperrt oder ausgeschaltet.'); commit(label, es.map(a => ({ b: null, a }))); return es; },
   undo: () => stepBack(undo, redo, 0), redo: () => stepBack(redo, undo, 1), setSel: s => { sel = s; touch(true); panels(); },
   fit(all, es) { if (page && !es) { const e = actDet(); if (e) return setDet(e, 'Detail einpassen', q => { q.vp.rect = { x: 0, y: 0, w: q.w, h: q.h }; const b = bbox(list().filter(inDetail(q))); if (b) q.vp.fit(b); }); return fitPage(); } const b = bbox(es || list().filter(visible)); if (!b) return log('Nichts zum Zoomen da.'); if (V.dist(...b) < 1e-6) { b[0] = V.sub(b[0], [1, 1, 1]); b[1] = V.add(b[1], [1, 1, 1]); } (all && !page ? vps.slice(0, 4) : [vps[act]]).forEach(v => v.fit(b)); touch(); },
+  setView(i) { act = i; if (max >= 0) max = i; layout(); panels(); },
   max: () => toggleMax(act), four: () => { openPage(null); max = -1; layout(); }, mode: m => { const e = actDet() || (page && selected().find(k => k.det)); if (e) return setDet(e, 'Anzeigemodus', q => { q.vp.mode = m; }); if (page) return log('Erst ein Detail auswählen.'); vps[act].mode = m; layout(); panels(); }, viewType: t => { const e = actDet() || (page && selected().find(k => k.det)); if (e) return setDet(e, 'Detailansicht', q => { q.vp.setType(t); fitDetail(q, q.vp.persp ? 0 : scaleOf(e.det)); }); if (page) return log('Erst ein Detail auswählen.'); const v = vps[act]; v.setType(t); layout(); api.fit(false); }, grid: () => { set.grid = !set.grid; saveSet(); touch(); panels(); }, tab: showTab,
   async open() { const f = await pickFile(); if (f) openFile(f); }, save: saveDialog,
   async fresh() { if (dirty && !await ask('Neues Dokument?', `„${D.name}“ hat ungespeicherte Änderungen. Sie gehen verloren.`, 'Verwerfen')) return; loadBytes(newDoc(), 'Unbenannt.3dm'); autosave(); },
@@ -1056,7 +1077,7 @@ async function start() {
   // Installierte App: Datei, die mit dem Editor geöffnet wurde, direkt laden
   window.openFromApp = (name, data) => openFile(new File([data], name));
   // Zurück-Taste von Android: schließt erst Dialog, Menü, Bedienfeld, Vollbild oder Befehl. false = App darf in den Hintergrund
-  window.onBack = () => { if ($('dlg').open) $('dlg').close(); else if (menuEl) closeMenu(); else if ($('pan').classList.contains('show')) $('pan').classList.remove('show'); else if ($('osn').classList.contains('show')) $('osn').classList.remove('show'); else if (cur || get || detAct || sel.size) cancel(); else if (document.body.classList.contains('full')) fullscreen(false); else if (page) openPage(null); else return false; return true; };
+  window.onBack = () => { if ($('dlg').open) $('dlg').close(); else if (studioBack()) return true; else if (menuEl) closeMenu(); else if ($('pan').classList.contains('show')) $('pan').classList.remove('show'); else if ($('osn').classList.contains('show')) $('osn').classList.remove('show'); else if (cur || get || detAct || sel.size) cancel(); else if (document.body.classList.contains('full')) fullscreen(false); else if (page) openPage(null); else return false; return true; };
   window.NativeApp?.ready?.();
   window.launchQueue?.setConsumer(async p => { if (p.files?.length) openFile(await p.files[0].getFile()); });
 }

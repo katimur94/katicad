@@ -5,6 +5,7 @@
 // hintereinander bemalt, jedes Mal in einem anderen Viertel ("Scissor") und mit
 // einer anderen Kamera. Das ist viel sparsamer als vier getrennte Flächen.
 // ============================================================================
+import { GLSL } from './material.js';
 import * as T from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -20,6 +21,14 @@ const PLANE = {
   right: { x: [0, 1, 0], y: [0, 0, 1], z: [1, 0, 0] }, left: { x: [0, -1, 0], y: [0, 0, 1], z: [-1, 0, 0] }, persp: { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } };
 export const VNAMES = { persp: 'Perspektive', top: 'Oben', bottom: 'Unten', front: 'Vorne', back: 'Hinten', right: 'Rechts', left: 'Links' };
 
+// Material für die Ansicht "Gerendert": three.js rechnet Licht und Schatten, unsere Muster (material.js) liefern Farbe, Glanz und Relief
+const patMemo = new WeakMap(), patUni = { unit: { value: 1 } };
+function patMat(q, env) {
+  let m = patMemo.get(q); if (m) return m; const gl = q.kind === 2 || q.kind === 3; m = new T.MeshStandardMaterial({ color: 0xffffff, roughness: q.rough, metalness: q.kind === 1 ? 1 : 0, side: T.DoubleSide, transparent: gl, opacity: q.kind === 2 ? .22 : q.kind === 3 ? .6 : 1, depthWrite: !gl, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, envMap: env, envMapIntensity: q.kind === 1 ? 1.1 : gl ? .9 : .35 }); if (q.kind === 4) { m.emissive = new T.Color(...q.a); m.emissiveIntensity = .9; }
+  const v4 = (a, w) => ({ value: new T.Vector4(...a, w) }), u = { kA: v4(q.a, q.pat), kB: v4(q.b, q.scale), kD: v4(q.dir, q.rnd), kC: { value: new T.Vector4(...q.cyl) }, kX: { value: q.bump }, kU: patUni.unit };
+  m.onBeforeCompile = s => { Object.assign(s.uniforms, u); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vKp; uniform float kU;').replace('#include <project_vertex>', '#include <project_vertex>\nvKp=(modelMatrix*vec4(transformed,1.)).xyz*kU;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vKp; uniform vec4 kA,kB,kC,kD; uniform float kX;\n' + GLSL).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n{ vec3 nw=inverseTransformDirection(normal,viewMatrix),kc; float kr=roughnessFactor; ksurf(int(kA.w),vKp,kD.xyz,kC,kB.w,kA.rgb,kB.rgb,kX,kD.w,length(fwidth(vKp))*.8,3,nw,kc,kr); diffuseColor.rgb=kc; roughnessFactor=kr; normal=normalize((viewMatrix*vec4(nw,0.)).xyz); }'); };
+  m.customProgramCacheKey = () => 'kati'; patMemo.set(q, m); return m;
+}
 export class Viewport {
   constructor(type, mode) { this.mode = mode; this.rect = { x: 0, y: 0, w: 10, h: 10 }; this.target = [0, 0, 0]; this.size = 100; this.az = -Math.PI / 3.2; this.el = 0.5; this.fov = 30; this.setType(type); }
   // Kopie, z. B. zum Drucken, ohne das Original zu verstellen
@@ -115,7 +124,10 @@ export class Stage {
   }
   mat(key, make) { let m = this.mats.get(key); if (!m) this.mats.set(key, m = make()); return m; }
   // Material je nach Anzeigemodus
-  meshMat(mode, o, opt) {
+  // Kleine Kunstwelt (heller Himmel, dunkler Boden), die sich in Metall und Glas spiegelt
+  env() { if (this._env) return this._env; const g = new T.PMREMGenerator(this.r), sc = new T.Scene(), m = new T.Mesh(new T.SphereGeometry(10, 32, 24), new T.ShaderMaterial({ side: T.BackSide, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying vec3 d;void main(){vec3 n=normalize(d);vec3 c=mix(vec3(.95,.97,1.),vec3(.35,.55,.9),smoothstep(0.,.7,n.y));if(n.y<0.)c=mix(vec3(.6,.6,.56),vec3(.2,.2,.18),smoothstep(0.,-.3,n.y));gl_FragColor=vec4(c,1.);}' })); sc.add(m); this._env = g.fromScene(sc, .02).texture; g.dispose(); return this._env; }
+  meshMat(mode, o, opt, mesh) {
+    if (mode === 'render' && !o.hatch && !o.sel && o.key && this.matOf) { const q = this.matOf(mesh); if (q) { patUni.unit.value = this.unitM || 1; return patMat(q, this.env()); } }
     if (mode === 'tech' || o.hatch) { const k = o.sel ? 0xffc53d : o.hatch ? o.col : opt.bg; return this.mat('b' + k, () => new T.MeshBasicMaterial({ color: k, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); }
     const ren = mode === 'render', c = o.sel ? 0xffc53d : mode === 'arctic' ? 0xf6f6f4 : ren ? o.rcol : o.col, op = mode === 'ghost' ? .4 : mode === 'xray' ? .2 : mode === 'arctic' ? 1 : o.alpha ?? 1;
     return this.mat([ren ? 'r' : 's', c, op, o.flat].join(), () => new T.MeshStandardMaterial({ color: c, roughness: op < 1 ? .15 : ren ? .62 : .8, metalness: 0, side: T.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op === 1, flatShading: !!o.flat, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
@@ -136,7 +148,7 @@ export class Stage {
   // Schatten neu berechnen: Die Sonne "fotografiert" das Modell einmal von oben. Nur nötig, wenn sich etwas geändert hat.
   shade() {
     if (!this.shadowOld) return; this.shadowOld = false; const b = new T.Box3(), t = new T.Box3(); for (const m of this.objs.children) { if (m.userData.hatch) continue; m.geometry.boundingBox || m.geometry.computeBoundingBox(); b.union(t.copy(m.geometry.boundingBox)); } if (b.isEmpty()) return;
-    const c = b.getCenter(new T.Vector3()), R = b.getSize(new T.Vector3()).length() / 2 || 1, k = this.sun.shadow.camera; this.sun.position.set(c.x - R * .9, c.y - R * 1.1, c.z + R * 1.7); this.sun.target.position.copy(c); this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
+    const c = b.getCenter(new T.Vector3()), R = b.getSize(new T.Vector3()).length() / 2 || 1, k = this.sun.shadow.camera; const q = this.sunDir || [-.4, -.49, .76], z = Math.max(q[2], .22); this.sun.position.set(c.x + q[0] * R * 2.2, c.y + q[1] * R * 2.2, c.z + z * R * 2.2); this.sun.target.position.copy(c); this.sun.updateMatrixWorld(); this.sun.target.updateMatrixWorld();
     k.left = k.bottom = -R; k.right = k.top = R; k.near = R * .1; k.far = R * 4; k.updateProjectionMatrix(); this.sun.shadow.normalBias = R * .0011; this.sun.shadow.bias = -.0004; this.floor.scale.set(R * 8, R * 8, 1); this.floor.position.set(c.x, c.y, b.min.z - R * .002); this.floor.updateMatrixWorld(); this.r.shadowMap.needsUpdate = true;
   }
   render(vps, O, diag, opt) {
@@ -152,7 +164,7 @@ export class Stage {
       const p = v.pl, q = V.sub(O, p.o), s = this.step * 5, far = V.len(O) > 0, gx = far ? Math.round(V.dot(q, p.x) / s) * s : 0, gy = far ? Math.round(V.dot(q, p.y) / s) * s : 0, o = V.sub(V.mad(V.mad(V.mad(p.o, p.x, gx), p.y, gy), p.z, far && !v.persp ? V.dot(q, p.z) : 0), O);
       this.grid.visible = opt.grid && !v.detail && !S; this.ax.forEach(a => a.visible = !far); this.grid.matrix.makeBasis(new T.Vector3(...p.x), new T.Vector3(...p.y), new T.Vector3(...p.z)).setPosition(...o); this.grid.matrixWorldNeedsUpdate = true;
       const wire = v.mode === 'wire'; fadeUni.floor.value = wire ? .14 : v.mode === 'tech' ? .2 : 0;
-      for (const g of [this.objs, this.prev]) for (const m of g.children) if (m.isMesh && !m.isLineSegments2) { m.visible = !wire || !!m.userData.hatch; if (m.visible) { m.material = this.meshMat(v.mode, m.userData, opt); m.receiveShadow = S; m.castShadow = !m.userData.hatch && !(m.userData.alpha < 1); } }
+      for (const g of [this.objs, this.prev]) for (const m of g.children) if (m.isMesh && !m.isLineSegments2) { m.visible = !wire || !!m.userData.hatch; if (m.visible) { m.material = this.meshMat(v.mode, m.userData, opt, m); m.receiveShadow = S; m.castShadow = !m.userData.hatch && !(m.userData.alpha < 1); } }
       for (const m of this.lines.children) { const k = m.userData.k; m.visible = k === 'sil' ? m.userData.v === v && v.mode === 'tech' : k === 'edgeWire' ? wire : k === 'edgeDark' ? !wire && !S && (opt.edges || v.mode === 'tech') : k === 'iso' ? wire && opt.iso : true; }
       r.render(this.scene, v.cam);
     }
