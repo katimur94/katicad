@@ -30,5 +30,5 @@ Kein Produkt von Robert McNeel & Associates. Rhino und Rhinoceros sind deren Mar
 ## Rendern
 
 KatiCAD hat einen eigenen Raytracer (Path Tracing auf der Grafikkarte, WebGL2): Sonnenstand nach Ort, Datum und Uhrzeit,
-Wolken, Glas, Spiegelungen, leuchtende Lampen, Schnitte durchs Modell, Schärfentiefe. Rund 60 Materialien mit echten Maßen,
+Wolken, Glas, Spiegelungen, leuchtende Lampen, Schnitte durchs Modell, Schärfentiefe. Über 50 Materialien mit echten Maßen,
 die an den Ebenennamen erkannt oder von Hand zugewiesen werden. Bilder bis A3 in Druckqualität. Alles rechnet auf dem eigenen Gerät.
