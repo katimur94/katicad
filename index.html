@@ -139,6 +139,7 @@ svg .f{fill:var(--sel)}svg .a{stroke:var(--hot)}svg .p{fill:var(--hot);stroke:no
 #hello{position:absolute;z-index:8;left:50%;bottom:20px;translate:-50% 0;width:min(560px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh2);padding:16px 18px;display:grid;grid-template-columns:1fr auto;gap:4px 16px;align-items:center}
 #hello b{font-size:18px;font-weight:600}#hello p{margin:0;color:var(--dim);grid-column:1}#hello div{grid-row:1/3;grid-column:2;display:flex;gap:8px;align-items:center}
 .pri{background:var(--hot)!important;color:var(--onhot)!important;padding:9px 16px!important;border-radius:8px;font-weight:600;border:0!important;white-space:nowrap}.pri:hover{background:color-mix(in srgb,var(--hot) 88%,var(--ink))!important}.sec{padding:9px 12px;border-radius:8px;font-weight:500}.sec:hover{background:var(--hover)}
+#neu{position:fixed;z-index:60;left:50%;translate:-50% 0;top:calc(60px + env(safe-area-inset-top));display:flex;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--sh2);padding:8px 8px 8px 16px;white-space:nowrap;animation:auf .2s ease-out}
 #fab{display:none;position:absolute;z-index:12;right:12px;bottom:12px;gap:10px}#fab button{width:52px;height:52px;border-radius:16px;background:var(--panel);box-shadow:var(--sh2);display:grid;place-items:center}
 #vtab{grid-area:vtab;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;padding:6px 10px 7px}
 #vtab button{padding:5px 13px;border-radius:8px;color:var(--dim);white-space:nowrap}#vtab button:hover{background:var(--hover);color:var(--ink)}#vtab button.on{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 0 0 1px var(--line),var(--sh1)}
@@ -231,6 +232,6 @@ svg .f{fill:var(--sel)}svg .a{stroke:var(--hot)}svg .p{fill:var(--hot);stroke:no
 <!-- rhino3dm: die offizielle, freie Bibliothek von McNeel zum Lesen und Schreiben von .3dm -->
 <script src="./lib/rhino3dm.min.js"></script>
 <script type="module" src="app.js"></script>
-<script>if('serviceWorker'in navigator&&!window.NativeApp&&location.protocol==='https:')navigator.serviceWorker.register('sw.js')</script>
+<script>if('serviceWorker'in navigator&&!window.NativeApp&&location.protocol==='https:'){const alt=navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js');navigator.serviceWorker.addEventListener('controllerchange',()=>{if(!alt||document.getElementById('neu'))return;const d=document.createElement('div');d.id='neu';d.innerHTML='<span>Neue Version von KatiCAD ist da.</span><button class=pri>Neu laden</button>';d.querySelector('button').onclick=()=>location.reload();document.body.append(d)})}</script>
 </body>
 </html>
