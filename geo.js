@@ -280,31 +280,56 @@ function mesh(m, part) {
   }
   for (const e of edges.values()) if (e.c < .906 || e.c === 2) part.crv.push({ kind: 'line', p: [P0(e.a), P0(e.b)], edge: true }); else if (e.c < .99999) part.iso.push(...P0(e.a), ...P0(e.b));
   part.meshVerts = true;
+  // Liegen alle Ecken in einer Ebene? Dann ist es kein Körper, sondern eine Fläche auf einem Plan.
+  if (n < 60000 && part.pos.length > 8) { const o = P0(0); let nn = null, big = 0; for (let i = 0; i < part.idx.length && i < 3000; i += 3) { const k = V.cross(V.sub(P0(part.idx[i + 1]), P0(part.idx[i])), V.sub(P0(part.idx[i + 2]), P0(part.idx[i]))), l = V.len(k); if (l > big) { big = l; nn = V.mul(k, 1 / l); } } let r = 0, d = 0; for (let i = 0; nn && i < part.pos.length / 3; i++) { const q = V.sub(P0(i), o); r = Math.max(r, V.len(q)); d = Math.max(d, Math.abs(V.dot(q, nn))); } part.flat = !!nn && d <= r * 1e-5; }
+}
+// --- Texte und Maße -----------------------------------------------------------
+// Texthöhe, Pfeilgröße usw. stehen in Rhino NICHT am Objekt, sondern in seinem
+// Bemaßungsstil ("DimensionStyle"). Fragt man nur das Objekt, bekommt man den
+// Standardwert 1. Bei einem Modell in Metern wäre die Schrift dann 1 m hoch!
+// getDimensionStyle mischt den Stil mit den Abweichungen, die am Objekt stehen.
+function styleOf(g, ctx) {
+  const p = tryDo(() => ctx.dimStyle(g.dimensionStyleId), null), s = p && tryDo(() => g.getDimensionStyle(p), null), k = ctx.paper ? 1 : tryDo(() => (s || g).dimensionScale, 1) || 1,       // der Modellfaktor gilt in Rhino nur im Modell, nicht auf dem Papier
+    n = (f, d) => { const v = tryDo(f, d); return (v > 0 ? v : d) * k; };
+  const h = n(() => (s || g).textHeight, 1), num = (f, d) => tryDo(f, d) ?? d;
+  return { s, h, arrow: s ? num(() => s.arrowLength, 0) * k : n(() => g.arrowSize, h / k), lead: s ? num(() => s.leaderArrowLength, 0) * k : n(() => g.leaderArrowSize, h / k), gap: s ? num(() => s.textGap, h * .3 / k) * k : h * .35,
+    ext: s ? num(() => s.extensionLineExtension, 0) * k : h * .5, off: s ? num(() => s.extensionLineOffset, 0) * k : h * .3, a1: num(() => (s ? s.arrowType1 : g.arrowheadType1).value, 2), a2: num(() => (s ? s.arrowType2 : g.arrowheadType2).value, 2), al: num(() => (s ? s.leaderArrowType : null).value, 2),
+    loc: num(() => s.dimTextLocation.value, 0), x1: num(() => s.suppressExtension1, false), x2: num(() => s.suppressExtension2, false), dec: num(() => s.lengthResolution, 2), fwd: num(() => s.drawForward, true) };
+}
+// Pfeilspitze am Punkt p, die von q her kommt. type = Nummer aus Rhino (2 = Dreieck, 3 = Punkt, 4 = Schrägstrich …)
+function arrowHead(part, p, q, n, size, type) {
+  const d = V.sub(q, p), l = V.len(d); if (l < 1e-9 || !(size > 0) || !type) return; const s = Math.min(size, l / 2.5), u = V.mul(d, 1 / l), w = V.norm(V.cross(n, u)), at = (a, b) => V.add(V.mad(p, u, a * s), V.mul(w, b * s));
+  const solid = (...pts) => { const b = part.pos.length / 3; for (const a of pts) { part.pos.push(...a); part.nrm.push(...n); } for (let i = 1; i + 1 < pts.length; i++) part.idx.push(b, b + i, b + i + 1); part.flat = true; };
+  if (type === 4) return part.crv.push({ kind: 'line', p: [at(-.5, -.5), at(.5, .5)], w: 2 });                      // Schrägstrich, wie Architekten ihn zeichnen (kräftiger)
+  if (type === 6) return part.crv.push({ kind: 'poly', p: [at(1, .27), p, at(1, -.27)] });                       // offener Pfeil
+  if (type === 3) return solid(...Array.from({ length: 16 }, (_, i) => at(Math.cos(i * Math.PI / 8) * .3, Math.sin(i * Math.PI / 8) * .3)));
+  if (type === 7) return solid(at(-.25, -.25), at(.25, -.25), at(.25, .25), at(-.25, .25));
+  const b = { 5: .27, 8: .1, 9: .07 }[type] || .165; solid(p, at(1, b), at(1, -b));                                // gefülltes Dreieck
 }
 function annotation(g, part, ctx) {
-  const pl = g.plane, o = A(pl.Origin), x = A(pl.XAxis), y = A(pl.YAxis);
-  const at = (u, v) => V.mad(V.mad(o, x, u), y, v), scale = tryDo(() => g.dimensionScale, 1) || 1, h = (tryDo(() => g.textHeight, 1) || 1) * scale;
-  let text = tryDo(() => g.plainText, '') || '';
+  const pl = g.plane, o = A(pl.Origin), x = A(pl.XAxis), y = A(pl.YAxis), n = V.norm(V.cross(x, y)), S = styleOf(g, ctx), h = S.h;
+  const at = (u, v) => V.mad(V.mad(o, x, u), y, v), ln = (...p) => part.crv.push({ kind: p.length > 2 ? 'poly' : 'line', p });
+  let text = tryDo(() => g.plainText, '') || ''; part.note = true;
   if (g.constructor.name === 'TextEntity') {
     // Die Ausrichtung steckt in textHorizontal/VerticalAlignment (0 = links/oben)
-    part.texts.push({ o, x, y, h, text, ha: tryDo(() => g.textHorizontalAlignment.value, 0), va: tryDo(() => g.textVerticalAlignment.value, 0) });
+    part.texts.push({ o, x, y, h, text, bold: tryDo(() => g.isAllBold(), false) || tryDo(() => g.font.bold, false), fwd: S.fwd, ha: tryDo(() => (S.s || g).textHorizontalAlignment.value, 0), va: tryDo(() => (S.s || g).textVerticalAlignment.value, 0) });
     return;
   }
-  const type = g.constructor.name, pts = tryDo(() => g.get3dPoints().slice(1).map(A), null), ln = (...p) => part.crv.push({ kind: p.length > 2 ? 'poly' : 'line', p });
-  // Pfeil als kleines "V" an der Spitze p, das von q her kommt
-  const arrow = (p, q, s) => { const d = V.sub(q, p), l = V.len(d); if (l < 1e-9 || !(s > 0)) return; const u = V.mul(d, Math.min(s, l / 3) / l), n = V.mul(V.cross(V.norm(V.cross(x, y)), u), .28); ln(V.add(V.add(p, u), n), p, V.sub(V.add(p, u), n)); };
+  const type = g.constructor.name, pts = tryDo(() => g.get3dPoints().slice(1).map(A), null);
+  // Gemessener Wert mit so vielen Nachkommastellen, wie der Stil verlangt. "<>" ist Rhinos Platzhalter dafür.
+  const value = v => { const m = (S.s && type === 'LinearDimension' && tryDo(() => g.getDistanceDisplayText(ctx.units(), S.s), '')) || v.toFixed(S.dec).replace('.', ','); return !text ? m : text.replace('<>', m); };
   if (type === 'Leader') {                                // Hinweislinie: Linienzug mit Pfeil am Anfang, Text am Ende
-    const q = tryDo(() => [...g.points3D].map(A), []); if (q.length > 1) { ln(...q); arrow(q[0], q[1], tryDo(() => g.leaderArrowSize, h) || h); }
+    const q = tryDo(() => [...g.points3D].map(A), []); if (q.length > 1) { ln(...q); arrowHead(part, q[0], q[1], n, S.lead, S.al); }
     const e = q[q.length - 1] || o, left = q.length > 1 && V.dot(V.sub(e, q[q.length - 2]), x) < 0; part.texts.push({ o: V.mad(e, x, left ? -h * .4 : h * .4), x, y, h, text, ha: left ? 2 : 0, va: 3 }); return;
   }
   if (type === 'LinearDimension' && pts) {
-    const [e1, e2, a1, a2] = pts, as = tryDo(() => g.arrowSize, h) || h, over = (p, q) => V.dist(p, q) > 1e-9 ? V.mad(q, V.norm(V.sub(q, p)), h * .5) : q;      // Maßhilfslinien und Maßlinie
-    ln(e1, over(e1, a1)); ln(e2, over(e2, a2)); ln(a1, a2); arrow(a1, a2, as); arrow(a2, a1, as);
-    const w = V.dist(a1, a2); if (!text || text === '<>') text = w.toFixed(2).replace(/\.?0+$/, ''); part.texts.push({ o: V.mad(V.mid(a1, a2), y, h * .35), x, y, h, text, ha: 1, va: 5 }); return;
+    const [e1, e2, a1, a2] = pts, ext = (p, q) => { const d = V.sub(q, p), l = V.len(d); if (l < 1e-9) return; const k = V.mul(d, 1 / l); ln(V.mad(p, k, Math.min(S.off, l * .5)), V.mad(q, k, S.ext)); };   // Maßhilfslinien: kleiner Abstand zum Objekt
+    if (!S.x1) ext(e1, a1); if (!S.x2) ext(e2, a2); const l = V.dist(a1, a2), dir = l > 1e-9 ? V.mul(V.sub(a2, a1), 1 / l) : x, over = S.a1 === 4 ? S.ext * .6 : 0; ln(V.mad(a1, dir, -over), V.mad(a2, dir, over)); arrowHead(part, a1, a2, n, S.arrow, S.a1); arrowHead(part, a2, a1, n, S.arrow, S.a2);
+    const m = V.mid(a1, a2), up = V.norm(V.cross(n, dir)), s = V.dot(up, y) < 0 ? -1 : 1, Y = V.mul(up, s), X = V.mul(dir, s);
+    part.texts.push({ o: S.loc === 1 ? m : V.mad(m, Y, S.gap * (S.loc === 2 ? -1 : 1)), x: X, y: Y, h, text: value(l), ha: 1, va: S.loc === 1 ? 3 : S.loc === 2 ? 0 : 5, mid: m, room: l }); return;
   }
   if (g instanceof R.Dimension) {
-    if (!text || text === '<>') text = (+(tryDo(() => g.numericValue, 0))).toFixed(2);
-    const tp = tryDo(() => g.textPosition, { X: 0, Y: 0 }); part.texts.push({ o: at(tp.X, tp.Y), x, y, h, text, ha: 1, va: 3 });
+    const tp = tryDo(() => g.textPosition, { X: 0, Y: 0 }), q = at(tp.X, tp.Y); part.texts.push({ o: q, x, y, h, text: value(+tryDo(() => g.numericValue, 0)), ha: 1, va: 3, mid: q });
   } else if (pts) { ln(...pts); part.texts.push({ o: pts[pts.length - 1], x, y, h, text, ha: 0, va: 3 }); }
   else part.texts.push({ o, x, y, h, text, ha: 0, va: 3 });
 }
@@ -313,7 +338,7 @@ function transformPart(q, m, color) {
   const nrm = []; for (let i = 0; i < q.nrm.length; i += 3) nrm.push(...vec([q.nrm[i], q.nrm[i + 1], q.nrm[i + 2]]));
   const s = V.len(V.sub(tp([1, 0, 0]), tp([0, 0, 0])));
   return { ...q, color, pos: flat(q.pos), iso: flat(q.iso), nrm, pts: q.pts.map(tp), dots: q.dots.map(d => ({ ...d, p: tp(d.p) })),
-    texts: q.texts.map(e => ({ ...e, o: tp(e.o), x: vec(e.x), y: vec(e.y), h: e.h * s })),
+    texts: q.texts.map(e => ({ ...e, o: tp(e.o), mid: e.mid && tp(e.mid), x: vec(e.x), y: vec(e.y), h: e.h * s })),
     crv: q.crv.map(c => ({ ...c, p: c.p.map(tp), circ: c.circ && { ...c.circ, c: tp(c.circ.c), r: c.circ.r * s, x: vec(c.circ.x), y: vec(c.circ.y) } })) };
 }
 

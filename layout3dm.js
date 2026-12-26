@@ -52,13 +52,16 @@ function setCamera(q, v, diag) {
 // det = { x, y, w, h (mm auf dem Papier, y nach oben), vp, lock }, uf = Modelleinheit in mm
 export function makeDetail(R, det, uf, diag) {
   const v = det.vp, info = new R.ViewInfo(); v.rect = { x: 0, y: 0, w: det.w, h: det.h };
-  info.name = v.name; info.viewType = R.ViewType.NestedView; info.viewport.id = crypto.randomUUID(); info.lockedProjection = !!det.lock; setCamera(info.viewport, v, diag);
+  info.name = v.name; info.viewType = R.ViewType.NestedView; info.viewport.id = det.vid ||= crypto.randomUUID();      // Kennung des Fensters. Darüber merkt sich Rhino, welche Ebenen in diesem Detail aus sind
+  info.lockedProjection = !!det.lock; setCamera(info.viewport, v, diag);
   const { x, y, w, h } = det, c = R.NurbsCurve.create(false, 1, [[x, y, 0], [x + w, y, 0], [x + w, y + h, 0], [x, y + h, 0], [x, y, 0]].map(P)), e = c.encode();
   const ratio = v.persp ? 0 : h / (2 * v.size * uf);                     // Papier : Modell, z. B. 0,02 für 1:50
   const body = box(1, 1, box(1, 0, viewBytes(R, info)), box(1, 0, classData(e)), f64(ratio));
   const inner = join(chunk(0x2fffb, DETAIL_ID), chunk(0x2fffc, body), u32(0x80027fff), len8(0)), obj = join(u32(0x27ffa), len8(inner.length), inner);
   const g = R.CommonObject.decode({ version: 10000, archive3dm: 60, opennurbs: e.opennurbs, data: to64(obj) }); if (!g) throw Error('Detail konnte nicht erzeugt werden.'); return g;
 }
+// 16 Bytes -> übliche Schreibweise einer Kennung (die ersten drei Gruppen stehen verdreht in der Datei)
+const uuid = (b, p) => { const h = i => b[p + i].toString(16).padStart(2, '0'); return [[3, 2, 1, 0], [5, 4], [7, 6], [8, 9], [10, 11, 12, 13, 14, 15]].map(g => g.map(h).join('')).join('-'); };
 // Rhino-Detail -> unsere Beschreibung
 export function readDetail(R, g, attr, diagHint = 1000) {
   const b = g.getBoundingBox(true), det = { x: b.Min.X, y: b.Min.Y, w: b.Max.X - b.Min.X, h: b.Max.Y - b.Min.Y, lock: g.isProjectionLocked }, v = det.vp = new Viewport('top', attr.getUserString('RhinoEdit.Modus') || 'wire');
@@ -67,7 +70,7 @@ export function readDetail(R, g, attr, diagHint = 1000) {
     const k = classData(g.encode()); let p = 12 + 8 + 12 + 8;            // zwei Kisten auspacken, dann beginnt die Ansicht
     while (u(k, p) !== 0x2000823b) p += 12 + size(k, p);                 // Kiste mit der Kamera
     p += 12 + 1 + 12; const persp = u(k, p) === 2; p += 4; const n = []; for (let i = 0; i < 24; i++) n.push(d8(k, p + i * 8));
-    const loc = n.slice(0, 3), cx = n.slice(9, 12), cy = n.slice(12, 15), cz = n.slice(15, 18), [l, r, bo, to, near, far] = n.slice(18);
+    const loc = n.slice(0, 3), cx = n.slice(9, 12), cy = n.slice(12, 15), cz = n.slice(15, 18), [l, r, bo, to, near, far] = n.slice(18); det.vid = R && uuid(k, p + 192 + 24);
     if (persp) {
       const D = Math.max(near * 2, V.len(n.slice(3, 6)) > near ? V.len(n.slice(3, 6)) : diagHint); v.setType('persp'); v.fov = 2 * Math.atan(to / near) * 180 / Math.PI; v.az = Math.atan2(cz[1], cz[0]); v.el = Math.asin(Math.max(-1, Math.min(1, cz[2]))); v.size = to / near * D; v.target = V.mad(loc, cz, -D);
     } else {
