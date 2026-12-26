@@ -163,7 +163,7 @@ async function loop(st) {
   let shown = 0, tShow = 0, size = '';
   while (S === st) {
     try {
-      if (!st.live || document.hidden) { await new Promise(r => setTimeout(r, 120)); continue; }
+      if (!st.live || document.hidden) { st.parked = !st.live; await new Promise(r => setTimeout(r, 120)); continue; } st.parked = false;
       if (st.scene || st.light) { await sync(st); st.cam = true; } if (S !== st) return; const { tr, s, v, c } = st; frame(st); if (st.box[0] < 8 || st.box[1] < 8) { await new Promise(r => setTimeout(r, 120)); continue; }
       const moving = performance.now() < st.move, q = Math.min(devicePixelRatio || 1, phone() ? 1.5 : 1.25) * (moving ? st.lo || .4 : 1), W = Math.max(16, Math.round(st.box[0] * q)), H = Math.max(16, Math.round(st.box[1] * q)), key = W + 'x' + H;
       if (key !== size && Math.abs((st.asp || 0) - W / H) > .004) st.cam = true; st.asp = W / H;      // anderes Seitenverhältnis: Kamera neu berechnen, sonst wird das Bild verzerrt
@@ -200,7 +200,8 @@ async function finalRender(st, view, name) {
 }
 function progress(f, t) { $('rb').hidden = f === null; if (f !== null) { $('rb').value = f; $('rs').textContent = t; } else $('rs').textContent = ''; }
 async function start(views) {
-  const st = S; if (!st || st.run || !st.tr || st.tr.exp === undefined) return; st.live = false; st.run = { stop: false }; draw(); await new Promise(r => setTimeout(r, 80)); let last = null;      // run sofort setzen, damit „Abbrechen“ erscheint
+  const st = S; if (!st || st.run || !st.tr || st.tr.exp === undefined) return; st.live = false; st.run = { stop: false }; draw(); while (S === st && !st.parked) await new Promise(r => setTimeout(r, 30));      // warten, bis die Vorschau die Grafikkarte freigegeben hat
+  if (S !== st) return; progress(0, 'Wird gestartet …'); let last = null;      // run sofort setzen, damit „Abbrechen“ erscheint
   try { for (const [v, n] of views) { last = await finalRender(st, v, n); if (!last || S !== st) break; } } catch (x) { console.error(x); note(x.message || String(x), true); }
   st.run = null; if (S !== st) return; if (last) { st.show = last; st.tab = 'ausgabe'; st.c.log(`Rendering fertig: ${last.W} × ${last.H} Punkte in ${last.sec > 90 ? Math.round(last.sec / 60) + ' min' : Math.round(last.sec) + ' s'}.`); } else { $('ro').hidden = true; st.live = true; } draw();
 }

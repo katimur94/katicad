@@ -226,6 +226,8 @@ function noiseTex(gl) { const t = gl.createTexture(); gl.activeTexture(gl.TEXTUR
 // --------------------------------------------------------------- Raytracer ---
 const octa = (x, y, z) => { const l = Math.abs(x) + Math.abs(y) + Math.abs(z) || 1; x /= l; y /= l; if (z < 0) { const a = (1 - Math.abs(y)) * (x >= 0 ? 1 : -1), b = (1 - Math.abs(x)) * (y >= 0 ? 1 : -1); x = a; y = b; } return ((Math.round(y * 32767) & 0xffff) << 16 | Math.round(x * 32767) & 0xffff) >>> 0; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
+// Kürzeste Pause, die der Browser hergibt. Timer dauern mindestens 4 ms (im Hintergrund viel länger), eine Nachricht an sich selbst kommt sofort an
+const post = new MessageChannel(), queue = []; post.port1.onmessage = () => queue.shift()?.(); let pause = 0; const tick = () => ++pause % 8 ? new Promise(r => { queue.push(r); post.port2.postMessage(0); }) : wait(1);
 // Durchlässigkeit der Luft Richtung Sonne: Je tiefer sie steht, desto länger der Weg und desto röter das Licht
 export function sunLight(el, haze) {
   if (el < -.015) return [0, 0, 0]; const RG = 6360, d = [Math.cos(el), Math.sin(Math.max(el, .001))], p = RG + .15, b = p * d[1], L = -b + Math.sqrt(b * b - p * p + 6460 ** 2), n = 60; let r = 0, m = 0, o = 0;
@@ -238,7 +240,7 @@ export class Tracer {
     this.cv = document.createElement('canvas'); const gl = this.gl = this.cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
     if (!gl) throw Error('Dieses Gerät kann kein WebGL2. Fürs Rendern bitte Chrome, Edge oder Safari ab Version 15 benutzen.');
     this.f32 = !!gl.getExtension('EXT_color_buffer_float'); if (!this.f32 && !gl.getExtension('EXT_color_buffer_half_float')) throw Error('Die Grafikkarte dieses Geräts ist fürs Rendern zu alt.');
-    this.cv.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); gl.bindVertexArray(gl.createVertexArray()); this.tex = {}; this.prog = {}; this.n = 0; this.cost = 0; this.maxT = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    this.cv.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; }); gl.bindVertexArray(gl.createVertexArray()); this.tex = {}; this.prog = {}; this.n = 0; this.cost = 0; this.turn = 0; this.maxT = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   }
   // Programme übersetzen, ohne die Oberfläche zu blockieren (der große Shader braucht ein paar Sekunden)
   async init() {
@@ -325,8 +327,15 @@ export class Tracer {
       const rows = Math.max(1, Math.min(this.h - this.cy, Math.ceil(left / this.w))), q = this.P[this.ph]; this.use('trace', { ...u, uMode: this.ph, uN: this.n, tA: q[0].t[0] }); this.draw(q[1], 0, this.cy, this.w, rows); this.cy += rows; const w = this.ph ? .15 : 1; px += rows * this.w * w; left -= rows * this.w * w;
       if (this.cy >= this.h) { this.cy = 0; q.reverse(); if (this.n < 24 && this.ph < 2) { this.ph++; continue; } this.ph = 0; this.n++; break; }      // Farbe und Richtung sind nach 24 Durchgängen genau genug
     }
-    const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); while (f && !this.lost) { const r = gl.clientWaitSync(f, 0, 0); if (r === gl.ALREADY_SIGNALED || r === gl.CONDITION_SATISFIED || r === gl.WAIT_FAILED) break; await new Promise(r => setTimeout(r, 1)); } gl.deleteSync(f); if (this.lost) throw Error('Die Grafikkarte wurde zurückgesetzt. Bitte das Rendern neu öffnen.');
-    const dt = Math.max(.5, performance.now() - t0); this.cost = this.cost ? this.cost * .8 + dt / px * .2 : dt / px; this.budget = Math.min(4e6, Math.max(this.w * 2, this.budget * Math.min(2, Math.max(.35, ms / dt)))); return this.n;
+    await this.done(); const all = Math.max(.5, performance.now() - t0);
+    // Der Browser meldet "fertig" oft erst verspätet, besonders wenn das Fenster verdeckt ist. Diese reine Wartezeit messen wir
+    // ab und zu mit einem leeren Auftrag und ziehen sie ab, sonst bekäme die Grafikkarte viel zu kleine Aufgaben.
+    if (this.turn++ % 12 === 0) { const a = performance.now(); await this.done(); const l = performance.now() - a; this.lat = this.lat === undefined ? l : this.lat * .6 + l * .4; }
+    const dt = Math.max(all - this.lat, all * .15, .4), goal = Math.min(160, Math.max(ms, this.lat * 2)); this.cost = this.cost ? this.cost * .85 + all / px * .15 : all / px; this.budget = Math.min(6e6, Math.max(this.w * 2, this.budget * Math.min(1.8, Math.max(.35, goal / dt)))); return this.n;
+  }
+  // Warten, bis die Grafikkarte alles abgearbeitet hat, ohne die Oberfläche zu blockieren
+  async done() {
+    const gl = this.gl, f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); while (f && !this.lost) { const r = gl.clientWaitSync(f, 0, 0); if (r === gl.ALREADY_SIGNALED || r === gl.CONDITION_SATISFIED || r === gl.WAIT_FAILED) break; await tick(); } gl.deleteSync(f); if (this.lost) throw Error('Die Grafikkarte wurde zurückgesetzt. Bitte das Rendern neu öffnen.');
   }
   // Belichtung messen: kleines Probebild, Helligkeit wie bei einer Kamera mitteln
   async meter() {
