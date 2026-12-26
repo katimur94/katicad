@@ -317,7 +317,7 @@ function annotation(g, part, ctx) {
   }
   const type = g.constructor.name, pts = tryDo(() => g.get3dPoints().slice(1).map(A), null);
   // Gemessener Wert mit so vielen Nachkommastellen, wie der Stil verlangt. "<>" ist Rhinos Platzhalter dafür.
-  const value = v => { const m = (S.s && type === 'LinearDimension' && tryDo(() => g.getDistanceDisplayText(ctx.units(), S.s), '')) || v.toFixed(S.dec).replace('.', ','); return !text ? m : text.replace('<>', m); };
+  const value = v => { const m = ((S.s && type === 'LinearDimension' && tryDo(() => g.getDistanceDisplayText(ctx.units(), S.s), '')) || v.toFixed(S.dec)).replace(/^([^.]*\d)\.(\d+[^.]*)$/, '$1,$2');     // deutsches Komma return !text ? m : text.replace('<>', m); };
   if (type === 'Leader') {                                // Hinweislinie: Linienzug mit Pfeil am Anfang, Text am Ende
     const q = tryDo(() => [...g.points3D].map(A), []); if (q.length > 1) { ln(...q); arrowHead(part, q[0], q[1], n, S.lead, S.al); }
     const e = q[q.length - 1] || o, left = q.length > 1 && V.dot(V.sub(e, q[q.length - 2]), x) < 0; part.texts.push({ o: V.mad(e, x, left ? -h * .4 : h * .4), x, y, h, text, ha: left ? 2 : 0, va: 3 }); return;
