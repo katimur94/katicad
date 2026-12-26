@@ -139,11 +139,13 @@ const glassMemo = new Map(), alphaOf = e => { if (!glassMemo.has(e.layer)) glass
 // ----------------------------------------------------- Szene neu aufbauen ---
 let needScene = true, needDraw = true;
 const touch = (scene = false) => { if (scene) needScene = true; needDraw = true; };
+// Dunkle Ebenenfarben auf dunklem Hintergrund aufhellen (nur in der Anzeige, die Datei bleibt, wie sie ist)
+const onDark = c => { const l = lum(c); if (l < .16) return { r: 232, g: 233, b: 235 }; if (l > .45) return c; const k = .5 / l; return { r: Math.min(255, c.r * k), g: Math.min(255, c.g * k), b: Math.min(255, c.b * k) }; };
 let sceneFlt = '', sceneIs = shownModel;                  // welcher Teil des Modells gerade auf der Grafikkarte liegt
 function rebuild(det = page && detAct ? D.ent.get(detAct)?.det : null) {
   sceneFlt = det?.hide?.join() || ''; sceneIs = sceneFlt ? inDetail(det) : shownModel;
   const g = { c: [], n: [], d: [], i: [], p: [], s: [], q: [] }, dark = isDark() && !paper, C = new T.Color();
-  const lin = (c, lock) => { if (paper) { if (lum(c) > .93) c = { r: 0, g: 0, b: 0 }; } else if (lock) c = { r: 125, g: 130, b: 136 }; else if (dark && lum(c) < .18) c = { r: 232, g: 233, b: 235 }; else if (!dark && lum(c) > .8) c = { r: c.r * .62, g: c.g * .62, b: c.b * .62 }; C.setRGB(c.r / 255, c.g / 255, c.b / 255, T.SRGBColorSpace); return [C.r, C.g, C.b]; };
+  const lin = (c, lock) => { if (paper) { if (lum(c) > .93) c = { r: 0, g: 0, b: 0 }; } else if (lock) c = { r: 125, g: 130, b: 136 }; else if (dark) c = onDark(c); else if (!dark && lum(c) > .8) c = { r: c.r * .62, g: c.g * .62, b: c.b * .62 }; C.setRGB(c.r / 255, c.g / 255, c.b / 255, T.SRGBColorSpace); return [C.r, C.g, C.b]; };
   stage.objs.clear(); stage.free(stage.lines);
   for (const e of D.ent.values()) {
     if (!sceneIs(e)) continue; const s = segs(e), on = sel.has(e.id) && !paper, col = colorOf(e), lc = lin(col, locked(e)), fd = partSize(e);
@@ -678,7 +680,7 @@ function drawText(v, t, col, halo) {                    // Text liegt schräg im
 }
 // Texte und Textpunkte einer Ansicht
 function notes(v, filter, dark, halo) {
-  for (const e of D.ent.values()) { if (!e.parts || !filter(e)) continue; const on = sel.has(e.id) && !paper; for (const q of e.parts) { if (q.texts.length) { let k = colorOf(e); if (dark && lum(k) < .18) k = { r: 232, g: 233, b: 235 }; for (const t of q.texts) drawText(v, t, on ? '#ffd400' : `rgb(${k.r},${k.g},${k.b})`, halo); } for (const d of q.dots) { const s = v.toScreen(d.p); if (!s) continue; ox.font = `600 14px ${FONT}`; const w = ox.measureText(d.text).width + 14, k = colorOf(e); ox.fillStyle = on ? '#ffd400' : `rgb(${k.r},${k.g},${k.b})`; ox.beginPath(); ox.roundRect(s[0] - w / 2, s[1] - 10, w, 20, 10); ox.fill(); ox.fillStyle = on || lum(k) > .6 ? '#111' : '#fff'; ox.textAlign = 'center'; ox.textBaseline = 'middle'; ox.fillText(d.text, s[0], s[1] + .5); } } }
+  for (const e of D.ent.values()) { if (!e.parts || !filter(e)) continue; const on = sel.has(e.id) && !paper; for (const q of e.parts) { if (q.texts.length) { let k = colorOf(e); if (dark) k = onDark(k); for (const t of q.texts) drawText(v, t, on ? '#ffd400' : `rgb(${k.r},${k.g},${k.b})`, halo); } for (const d of q.dots) { const s = v.toScreen(d.p); if (!s) continue; ox.font = `600 14px ${FONT}`; const w = ox.measureText(d.text).width + 14, k = colorOf(e); ox.fillStyle = on ? '#ffd400' : `rgb(${k.r},${k.g},${k.b})`; ox.beginPath(); ox.roundRect(s[0] - w / 2, s[1] - 10, w, 20, 10); ox.fill(); ox.fillStyle = on || lum(k) > .6 ? '#111' : '#fff'; ox.textAlign = 'center'; ox.textBaseline = 'middle'; ox.fillText(d.text, s[0], s[1] + .5); } } }
 }
 // --- Layoutseite auf dem Bildschirm --------------------------------------------
 // Das Blatt wird mit genau demselben Maler gezeichnet wie der Druck: was du siehst, kommt
