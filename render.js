@@ -116,6 +116,10 @@ uint hsh(uint x){ x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; x^=x>>16; 
 uint rev(uint v){ v=((v>>1)&0x55555555u)|((v&0x55555555u)<<1); v=((v>>2)&0x33333333u)|((v&0x33333333u)<<2); v=((v>>4)&0x0F0F0F0Fu)|((v&0x0F0F0F0Fu)<<4); v=((v>>8)&0x00FF00FFu)|((v&0x00FF00FFu)<<8); return (v>>16)|(v<<16); }
 uint pix; uint dm=0u;
 vec2 rnd2(){ uint s=hsh(pix+dm*0x9E3779B9u); dm++; uint x=rev(uint(uN)); x+=s; x^=x*0x6c50b47cu; x^=x*0xb82f1e52u; x^=x*0xc7afe638u; x^=x*0x8d22f6e6u; x=rev(x); return vec2(hsh(s)+x*3242174889u,hsh(s^0x5bd1e995u)+x*2447445414u)*2.3283064365386963e-10; }
+// x hoch 5 ohne pow(): Dort ergibt schon -0,0000001 (Rundung) eine ungültige Zahl
+float p5(float x){ x=clamp(x,0.,1.); float y=x*x; return y*y*x; }
+// Ungültige Zahl? Am Bitmuster geprüft, denn isnan() streicht der Windows-Übersetzer als "überflüssig" weg
+bool bad(vec3 v){ uvec3 u=floatBitsToUint(v)&0x7f800000u; return any(equal(u,uvec3(0x7f800000u))); }
 // --- Strahl gegen Szene ---
 vec3 nBox(vec3 a,vec3 b,vec3 ro,vec3 iv,out float nr){ vec3 t0=(a-ro)*iv,t1=(b-ro)*iv,mn=min(t0,t1),mx=max(t0,t1); nr=max(max(mn.x,mn.y),max(mn.z,0.)); return vec3(nr,min(mx.x,min(mx.y,mx.z)),0); }
 struct Hit{ float t; vec2 uv; int id; bool back; vec3 ng; };
@@ -128,7 +132,7 @@ bool scene(vec3 ro,vec3 rd,float tmax,bool any,out Hit h,out vec3 tr,out float g
     if(h0&&b0.w>0.){ r0=ivec2(a0.w,b0.w); h0=false; } if(h1&&b1.w>0.){ r1=ivec2(a1.w,b1.w); h1=false; }
     for(int i=0;i<r0.y+r1.y;i++){ int id=i<r0.y?r0.x+i:r1.x+i-r0.y; vec4 v=FT(tT,id*3); vec3 e1=FT(tT,id*3+1).xyz,e2=FT(tT,id*3+2).xyz,p=cross(rd,e2); float det=dot(e1,p); if(det==0.) continue; float f=1./det; vec3 s=ro-v.xyz; float u=dot(s,p)*f; if(u<0.||u>1.) continue; vec3 q=cross(s,e1); float w=dot(rd,q)*f; if(w<0.||u+w>1.) continue; float t=dot(e2,q)*f; if(t<=0.||t>=h.t) continue;
       if(uCutOn&&dot(ro+rd*t,uCut.xyz)>uCut.w) continue;
-      if(any){ int k=int(v.w); if(k==0){ tr=vec3(0); return true; } if(k==1){ vec3 g=normalize(cross(e1,e2)); float c=abs(dot(g,rd)); float F=.04+.96*pow(1.-c,5.); gl+=t*t/max(c,.02); vec4 m=FT(tM,int(FT(tS,id).w)*5); tr*=mix(vec3(1),m.rgb,.5)*(1.-F)*(m.w>2.5?.62:1.); } }
+      if(any){ int k=int(v.w); if(k==0){ tr=vec3(0); return true; } if(k==1){ vec3 g=normalize(cross(e1,e2)); float c=abs(dot(g,rd)); float F=.04+.96*p5(1.-c); gl+=t*t/max(c,.02); vec4 m=FT(tM,int(FT(tS,id).w)*5); tr*=mix(vec3(1),m.rgb,.5)*(1.-F)*(m.w>2.5?.62:1.); } }
       else { h.t=t; h.uv=vec2(u,w); h.id=id; h.back=det<0.; h.ng=cross(e1,e2); } }
     if(h0&&h1){ int A=int(a0.w),B=int(a1.w); if(n0<n1){ st[sp++]=B; cur=A; } else { st[sp++]=A; cur=B; } } else if(h0) cur=int(a0.w); else if(h1) cur=int(a1.w); else { if(sp==0) break; cur=st[--sp]; }
   }
@@ -140,14 +144,14 @@ void basis(vec3 n,out vec3 t,out vec3 b){ float s=n.z>=0.?1.:-1.,a=-1./(s+n.z),c
 float D(float a,float nh){ float a2=a*a,d=nh*nh*(a2-1.)+1.; return a2/(PI*d*d); }
 float G1(float a,float c){ float a2=a*a; return 2.*c/(c+sqrt(a2+(1.-a2)*c*c)); }
 // Wie viel Licht aus Richtung l wird zum Betrachter v geworfen? (matter Anteil + Glanz nach GGX)
-vec3 brdf(vec3 n,vec3 v,vec3 l,vec3 dif,vec3 F0,float ro,bool gloss){ float nl=dot(n,l),nv=max(dot(n,v),1e-3); if(nl<=0.) return vec3(0); vec3 h=normalize(v+l); float vh=max(dot(v,h),0.); vec3 F=F0+(1.-F0)*pow(1.-vh,5.); vec3 r=dif*(1.-F)/PI; if(gloss){ float a=ro*ro; r+=F*D(a,max(dot(n,h),0.))*G1(a,nv)*G1(a,nl)/(4.*nv*nl); } return r*nl; }
+vec3 brdf(vec3 n,vec3 v,vec3 l,vec3 dif,vec3 F0,float ro,bool gloss){ float nl=dot(n,l),nv=max(dot(n,v),1e-3); if(nl<=0.) return vec3(0); vec3 h=normalize(v+l); float vh=max(dot(v,h),0.); vec3 F=F0+(1.-F0)*p5(1.-vh); vec3 r=dif*(1.-F)/PI; if(gloss){ float a=ro*ro; r+=F*D(a,max(dot(n,h),0.))*G1(a,nv)*G1(a,nl)/(4.*nv*nl); } return r*nl; }
 float lum(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 vec3 lim(vec3 c,float m){ float l=lum(c); return l>m?c*(m/l):c; }
 void main(){
   ivec2 px=ivec2(gl_FragCoord.xy); vec2 P=gl_FragCoord.xy-.5+uOff; pix=hsh(uint(P.x)+hsh(uint(P.y)+uSeed));
   vec2 j=rnd2(); j=vec2(j.x<.5?sqrt(2.*j.x)-1.:1.-sqrt(2.-2.*j.x),j.y<.5?sqrt(2.*j.y)-1.:1.-sqrt(2.-2.*j.y))*.85; vec2 q=(P+.5+j)/uRes*2.-1.; float pa=2.*cP.y/uRes.y;
   vec3 ro=cE,rd; if(cP.w>.5){ ro+=cR*q.x*cP.x+cU*q.y*cP.y; rd=cD; } else { rd=cD+cR*q.x*cP.x+cU*(q.y*cP.y+cP.z); if(uLens.x>0.){ vec2 r=rnd2(); float a=r.x*2.*PI,s=sqrt(r.y)*uLens.x; vec3 o=cR*cos(a)*s+cU*sin(a)*s; ro+=o; rd=rd*uLens.y-o; } rd=normalize(rd); }
-  vec3 L=vec3(0),T=vec3(1),fA=vec3(1),fN=vec3(0); float fD=0.,cov=0.,foot=0.,dist=0.,gs,pb=0.,pl=0.,dl=0.; bool sharp=true,feat=false,capped=false,rs=uMode==0&&(uN&3)==3,mir=false,glas=false; int b=0; // rs = Durchgang für Spiegelungen im Glas
+  vec3 L=vec3(0),T=vec3(1),fA=vec3(1),fN=vec3(0); float fD=0.,cov=0.,foot=0.,dist=0.,gs,pb=0.,pl=0.,dl=0.; bool sharp=true,rein=true,feat=false,capped=false,rs=uMode==0&&(uN&3)==3,mir=false,glas=false; int b=0; // rs = Durchgang für Spiegelungen im Glas
   if(uCutOn){ float a=dot(ro,uCut.xyz)-uCut.w,c=dot(rd,uCut.xyz); if(a>0.&&c<0.&&!(uGroundI>=0&&rd.z<0.&&(uGround-ro.z)/rd.z<a/-c)){ ro+=rd*(a/-c); dist+=a/-c; capped=true; } } // der Boden davor bleibt stehen
   // Jeder Umlauf verfolgt genau einen Strahl: entweder den Lichtweg weiter oder (shadow) den Schattenstrahl zur Lichtquelle.
   // So steht der große Suchcode nur einmal im Programm, sonst braucht Windows minutenlang zum Übersetzen.
@@ -156,7 +160,7 @@ void main(){
     Hit h; vec3 tr; bool ok=scene(ro,rd,tmax,shadow,h,tr,gs);
     if(shadow){ if(!ok){ if(port){ pend*=skyAt(rd)/(uPP.x*gs*uPP.y+pd+1e-6); if(uGroundI>=0&&rd.z<0.) pend=vec3(0); } vec3 a=pend*tr; L+=b>1?lim(a,uClamp):a; } shadow=false; tmax=1e9; ro=nro; rd=nrd; if(dead) break; continue; }
     float tg=1e9; bool gr=false; if(uGroundI>=0&&rd.z<0.&&ro.z>uGround){ tg=(uGround-ro.z)/rd.z; if(tg<h.t) gr=true; }
-    if(!ok&&!gr){ if(glas&&rs&&!mir) break; vec3 s=skyAt(rd); if(sharp&&!first&&dot(rd,sD)>cos(max(sA,.012))) s+=sC/(PI*max(sA,.012)*max(sA,.012)); float w=b>0&&!sharp&&uPP.x>0.?pb/(pb+uPP.x*pl*uPP.y):1.; L+=T*w*(b>0?lim(s,uClamp*3.):s); break; }
+    if(!ok&&!gr){ if(glas&&rs&&!mir) break; vec3 s=skyAt(rd); if(sharp&&rein&&!first&&dot(rd,sD)>cos(max(sA,.012))) s+=sC/(PI*max(sA,.012)*max(sA,.012)); float w=b>0&&!sharp&&uPP.x>0.?pb/(pb+uPP.x*pl*uPP.y):1.; L+=T*w*(b>0?lim(s,uClamp*3.):s); break; }
     float t=gr?tg:h.t; dist+=t; dl+=t; vec3 p=ro+rd*t,ng=vec3(0,0,1),n=ng; int mi=uGroundI; 
     if(gr) h.back=false; else { uvec4 s=FT(tS,h.id); mi=int(s.w); ng=normalize(h.ng); n=normalize(oct(s.x)*(1.-h.uv.x-h.uv.y)+oct(s.y)*h.uv.x+oct(s.z)*h.uv.y); }
     vec4 m0=FT(tM,mi*5),m1=FT(tM,mi*5+1),m2=FT(tM,mi*5+2),m3=FT(tM,mi*5+3),m4=FT(tM,mi*5+4); int kind=int(m0.w); bool closed=m3.w>=1.; m3.w=fract(m3.w);
@@ -166,9 +170,9 @@ void main(){
     float eps=uEps+1e-6*(abs(p.x)+abs(p.y)+abs(p.z)); foot=first?(cP.w>.5?pa:pa*dist)/max(abs(dot(ng,rd)),.12):foot+t*(sharp?pa:.08);
     if(gr&&first){ float hz=1.-exp(-pow(dist/uHaze,1.5)); L+=T*hz*skyAt(normalize(vec3(rd.xy,.012))); T*=1.-hz; if(hz>.996){ cov=1.; break; } }
     bool f0=first; first=false;
-    if(kind==4){ vec3 e=m0.rgb*m2.w*uExp*uLampOn; if(sharp) L+=T*lim(e,b>0?uClamp:60.); if(!feat){ fA=vec3(1); fN=n; fD=dist; cov=1.; } if(uLampOn>.5) break; kind=0; m0.rgb=vec3(.9); }
+    if(kind==4){ vec3 e=m0.rgb*m2.w*uExp*uLampOn; if(sharp&&rein) L+=T*lim(e,b>0?uClamp:60.); if(!feat){ fA=vec3(1); fN=n; fD=dist; cov=1.; } if(uLampOn>.5) break; kind=0; m0.rgb=vec3(.9); }
     if(kind==2||kind==3){ // Glas: spiegeln oder hindurch (dünne Scheibe). Milchglas streut dabei
-      float c=abs(dot(n,rd)),F=kind==2?.04+.96*pow(1.-c,5.):.06,q=F; vec2 r=rnd2(); if(kind==2&&b==0&&!mir&&!feat){ if(!glas){ glas=true; T*=rs?4.:4./3.; } q=rs?.5:0.; }
+      float c=abs(dot(n,rd)),F=kind==2?.04+.96*p5(1.-c):.06,q=F; vec2 r=rnd2(); if(kind==2&&b==0&&!mir&&!feat){ if(!glas){ glas=true; T*=rs?4.:4./3.; } q=rs?.5:0.; }
       if(r.x<q){ T*=F/q; mir=true; rd=reflect(rd,n); if(dot(rd,ng)<0.) rd=reflect(rd,ng); ro=p+ng*eps; } else { T*=mix(vec3(1),m0.rgb,.5)*((1.-F)/(1.-q)); ro=p-ng*eps; pl+=dl*dl/max(c,.02); if(kind==3){ vec2 u=rnd2(); float z=1.-2.*u.x,a=u.y*2.*PI,s=sqrt(1.-z*z); rd=normalize(rd+vec3(s*cos(a),s*sin(a),z)*m1.w*1.4); if(dot(rd,ng)>0.) rd=-ng; } }
       if(kind==2) cov=2.; else { if(!feat){ feat=true; fA=vec3(1); fN=n; fD=dist; cov=1.; if(uMode>0) break; } b++; if(b>uMaxB) break; } continue; }
     if(glas&&rs&&!mir){ T=vec3(0); break; }
@@ -185,14 +189,14 @@ void main(){
       if(port) E=vec3(1); else { dm_=sqrt(d2)-uEps*10.; E=FT(tM,int(FT(tS,id).w)*5).rgb*uLampS*uExp*abs(dot(normalize(cross(e1,e2)),l))/max(d2,.0025)/(1.-uPS-uPP.x); } } }
     float side=dot(ng,l); vec3 f=leaf?dif/PI*(.55*max(dot(n,l),0.)+.45*max(-dot(n,l),0.)):side>0.?brdf(n,v,l,dif,F0,rgh,gloss):vec3(0); pend=T*f*E; pd=max(dot(n,l),0.)/PI*.96; vec3 sro=p+(side>0.?ng:-ng)*eps;
     // Weiter in eine neue Richtung
-    float fv=F0.x+(1.-F0.x)*pow(1.-max(dot(n,v),0.),5.)*(1.-.75*rgh),ps=kind==1?1.:clamp(max(fv,.04)/(max(fv,.04)+lum(dif)*(1.-fv)+1e-4),.05,.95); r=rnd2(); vec2 pk=rnd2(); b++; dead=false; nrd=n;
-    if(pk.x<ps){ float a=max(rgh*rgh,.0004); vec3 V=vec3(dot(v,tx),dot(v,ty),max(dot(v,n),1e-3)); vec3 Vh=normalize(vec3(a*V.xy,V.z)); float ph=2.*PI*r.x,z=(1.-r.y)*(1.+Vh.z)-Vh.z,s=sqrt(clamp(1.-z*z,0.,1.)); vec3 H=vec3(s*cos(ph),s*sin(ph),z)+Vh; H=normalize(vec3(a*H.xy,max(H.z,1e-6))); vec3 Ld=reflect(-V,H); nrd=normalize(tx*Ld.x+ty*Ld.y+n*max(Ld.z,1e-4)); if(Ld.z<=0.||dot(nrd,ng)<=0.) dead=true; pb=a<.02?1e6:D(a,H.z)*G1(a,V.z)/(4.*V.z)*ps; vec3 F=F0+(1.-F0)*pow(1.-max(dot(V,H),0.),5.); T*=F*G1(a,max(Ld.z,1e-3))/ps; sharp=!gloss; nro=p+ng*eps; }
+    float fv=F0.x+(1.-F0.x)*p5(1.-max(dot(n,v),0.))*(1.-.75*rgh),ps=kind==1?1.:clamp(max(fv,.04)/(max(fv,.04)+lum(dif)*(1.-fv)+1e-4),.05,.95); r=rnd2(); vec2 pk=rnd2(); b++; dead=false; nrd=n;
+    if(pk.x<ps){ float a=max(rgh*rgh,.0004); vec3 V=vec3(dot(v,tx),dot(v,ty),max(dot(v,n),1e-3)); vec3 Vh=normalize(vec3(a*V.xy,V.z)); float ph=2.*PI*r.x,z=(1.-r.y)*(1.+Vh.z)-Vh.z,s=sqrt(clamp(1.-z*z,0.,1.)); vec3 H=vec3(s*cos(ph),s*sin(ph),z)+Vh; H=normalize(vec3(a*H.xy,max(H.z,1e-6))); vec3 Ld=reflect(-V,H); nrd=normalize(tx*Ld.x+ty*Ld.y+n*max(Ld.z,1e-4)); if(Ld.z<=0.||dot(nrd,ng)<=0.) dead=true; pb=a<.02?1e6:D(a,H.z)*G1(a,V.z)/(4.*V.z)*ps; vec3 F=F0+(1.-F0)*p5(1.-max(dot(V,H),0.)); T*=F*G1(a,max(Ld.z,1e-3))/ps; sharp=!gloss; nro=p+ng*eps; }
     else { float a=2.*PI*r.x,s=sqrt(r.y); vec3 d=normalize(tx*cos(a)*s+ty*sin(a)*s+n*sqrt(1.-r.y)); if(leaf&&pk.y<.45) d=-d; else if(dot(d,ng)<=0.) d=reflect(d,ng); nrd=d; T*=dif*(1.-fv)/(1.-ps); pb=max(dot(d,n),0.)/PI*(1.-ps); sharp=false; nro=p+(dot(d,ng)>0.?ng:-ng)*eps; }
-    pl=0.; dl=0.;
+    if(!sharp) rein=false; pl=0.; dl=0.;     // rein: bisher nur Spiegel. Lichtflecken, die erst über eine matte Fläche und dann über Metall zur Sonne laufen (Kaustiken), findet der Zufall fast nie. Sie würden als weiße Sprenkel stehen bleiben
     if(b>2){ float k=min(.96,max(T.x,max(T.y,T.z))); if(fract(pk.y*37.+r.x*17.)>k) dead=true; T/=max(k,1e-4); }
     if(pend.x+pend.y+pend.z>1e-7){ shadow=true; tmax=dm_; ro=sro; rd=l; } else { if(dead) break; ro=nro; rd=nrd; }
   }
-  if(any(isnan(L))||any(isinf(L))) L=vec3(0); L=min(L,vec3(400)); float y=lum(L); if(glas) cov=2.; vec4 A=uMode==0?vec4(L,y*y):uMode==1?vec4(fA,cov):vec4(fN,fD); o0=uN>0?mix(texelFetch(tA,px,0),A,1./float(uN+1)):A;
+  if(bad(L)) L=vec3(0); if(bad(fN)) fN=vec3(0,0,1); if(bad(fA)) fA=vec3(1); L=min(L,vec3(400)); float y=lum(L); if(glas) cov=2.; vec4 A=uMode==0?vec4(L,y*y):uMode==1?vec4(fA,cov):vec4(fN,fD); o0=uN>0?mix(texelFetch(tA,px,0),A,1./float(uN+1)):A;
 }`;
 
 // Entrauschen: Jeder Bildpunkt wird mit ähnlichen Nachbarn gemittelt (gleiche Fläche, gleiche Richtung, gleiche Tiefe).

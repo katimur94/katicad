@@ -183,14 +183,14 @@ const tone = s => ({ ev: s.ev, contrast: s.contrast, warm: s.warm, sat: s.sat, v
 // --- Endgültiges Bild. Große Bilder in Kacheln, damit auch ein Handy 4K schafft ---
 async function finalRender(st, view, name) {
   const { tr, s, c } = st, a = aspect(st), long = s.out, W = Math.round(a >= 1 ? long : long * a), H = Math.round(a >= 1 ? long / a : long), out = document.createElement('canvas'); out.width = W; out.height = H; const x = out.getContext('2d'); if (!x) throw Error('Zu wenig Speicher für diese Bildgröße.');
-  const run = st.run = { stop: false, t0: performance.now() }, lim = phone() ? 1.1e6 : 2.6e6, M = 24, tiles = []; if (W * H <= lim) tiles.push([0, 0, W, H]); else { const nx = Math.ceil(W / (phone() ? 720 : 1280)), ny = Math.ceil(H / (phone() ? 720 : 1024)); for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const X = Math.round(W * i / nx), Y = Math.round(H * j / ny); tiles.push([X, Y, Math.round(W * (i + 1) / nx) - X, Math.round(H * (j + 1) / ny) - Y]); } tiles.sort((p, q) => Math.hypot(p[0] + p[2] / 2 - W / 2, p[1] + p[3] / 2 - H / 2) - Math.hypot(q[0] + q[2] / 2 - W / 2, q[1] + q[3] / 2 - H / 2)); }
+  const run = st.run = { stop: !!st.run?.stop, t0: performance.now() }, lim = phone() ? 1.1e6 : 2.6e6, M = 24, tiles = []; if (W * H <= lim) tiles.push([0, 0, W, H]); else { const nx = Math.ceil(W / (phone() ? 720 : 1280)), ny = Math.ceil(H / (phone() ? 720 : 1024)); for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const X = Math.round(W * i / nx), Y = Math.round(H * j / ny); tiles.push([X, Y, Math.round(W * (i + 1) / nx) - X, Math.round(H * (j + 1) / ny) - Y]); } tiles.sort((p, q) => Math.hypot(p[0] + p[2] / 2 - W / 2, p[1] + p[3] / 2 - H / 2) - Math.hypot(q[0] + q[2] / 2 - W / 2, q[1] + q[3] / 2 - H / 2)); }
   const big = $('ro'); big.replaceChildren(out); out.style.cssText = 'max-width:100%;max-height:100%;object-fit:contain'; if (tiles.length > 1) { x.filter = 'none'; try { x.drawImage(tr.cv, 0, 0, W, H); } catch { } } big.hidden = false; let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch { }
   try {
     tr.cam = camera(view, c, W / H, { plumb: s.plumb, dof: s.dof ? s.dof / 1000 : 0, focus: st.focus }); tr.inside = tr.indoor(tr.cam.eye); if (view !== st.v) { tr.size([Math.round(480 * Math.min(1, a)), Math.round(480 / Math.max(1, a))]); await tr.meter(); } let done = 0; const all = tiles.length * s.spp;
     for (const [X, Y, w, hh] of tiles) {
-      const m = tiles.length > 1 ? M : 0, x0 = Math.max(0, X - m), y0 = Math.max(0, Y - m), x1 = Math.min(W, X + w + m), y1 = Math.min(H, Y + hh + m); tr.size([W, H], x0, y0, x1 - x0, y1 - y0); let last = performance.now(); const put = () => { tr.show(tone(s), [X - x0, Y - y0, w, hh]); x.clearRect(X, H - Y - hh, w, hh); x.drawImage(tr.cv, X, H - Y - hh); };
+      const m = tiles.length > 1 ? M : 0, x0 = Math.max(0, X - m), y0 = Math.max(0, Y - m), x1 = Math.min(W, X + w + m), y1 = Math.min(H, Y + hh + m); tr.size([W, H], x0, y0, x1 - x0, y1 - y0); let last = performance.now(), gap = 900; const put = () => { tr.show(tone(s), [X - x0, Y - y0, w, hh]); x.clearRect(X, H - Y - hh, w, hh); x.drawImage(tr.cv, X, H - Y - hh); };
       while (tr.n < s.spp) {
-        await tr.step(phone() ? 45 : 60); if (S !== st || run.stop) throw 'stop'; const now = performance.now(), f = (done + tr.n + tr.cy / tr.h) / all, el = (now - run.t0) / 1000, rest = el / f - el; if (now - last > 900 && tr.n) { put(); last = now; } if (now - (run.u || 0) > 200) { run.u = now; progress(f, `${name ? name + ': ' : ''}${Math.floor(f * 100)} %, noch ${el < 2 ? '…' : rest > 90 ? 'etwa ' + Math.round(rest / 60) + ' min' : Math.ceil(rest) + ' s'}`); }
+        await tr.step(phone() ? 45 : 60); if (S !== st || run.stop) throw 'stop'; const now = performance.now(), f = (done + tr.n + tr.cy / tr.h) / all, el = (now - run.t0) / 1000, rest = el / f - el; if (tr.n && now - last > gap) { put(); last = performance.now(); gap = Math.min(4000, Math.max(900, (last - now) * 25)); }      // Zwischenstand zeigen, aber nie mehr als etwa 4 % der Zeit dafür aufwenden if (now - (run.u || 0) > 200) { run.u = now; progress(f, `${name ? name + ': ' : ''}${Math.floor(f * 100)} %, noch ${el < 2 ? '…' : rest > 90 ? 'etwa ' + Math.round(rest / 60) + ' min' : Math.ceil(rest) + ' s'}`); }
         await new Promise(r => setTimeout(r, 0));
       }
       put(); done += s.spp;
@@ -200,9 +200,9 @@ async function finalRender(st, view, name) {
 }
 function progress(f, t) { $('rb').hidden = f === null; if (f !== null) { $('rb').value = f; $('rs').textContent = t; } else $('rs').textContent = ''; }
 async function start(views) {
-  const st = S; if (!st || st.run || !st.tr || st.tr.exp === undefined) return; st.live = false; await new Promise(r => setTimeout(r, 80)); let last = null; draw();
+  const st = S; if (!st || st.run || !st.tr || st.tr.exp === undefined) return; st.live = false; st.run = { stop: false }; draw(); await new Promise(r => setTimeout(r, 80)); let last = null;      // run sofort setzen, damit „Abbrechen“ erscheint
   try { for (const [v, n] of views) { last = await finalRender(st, v, n); if (!last || S !== st) break; } } catch (x) { console.error(x); note(x.message || String(x), true); }
-  if (S !== st) return; if (last) { st.show = last; st.tab = 'ausgabe'; st.c.log(`Rendering fertig: ${last.W} × ${last.H} Punkte in ${last.sec > 90 ? Math.round(last.sec / 60) + ' min' : Math.round(last.sec) + ' s'}.`); } else { $('ro').hidden = true; st.live = true; } draw();
+  st.run = null; if (S !== st) return; if (last) { st.show = last; st.tab = 'ausgabe'; st.c.log(`Rendering fertig: ${last.W} × ${last.H} Punkte in ${last.sec > 90 ? Math.round(last.sec / 60) + ' min' : Math.round(last.sec) + ' s'}.`); } else { $('ro').hidden = true; st.live = true; } draw();
 }
 const back = () => { S.show = null; $('ro').hidden = true; S.live = true; S.cam = true; draw(); };
 
